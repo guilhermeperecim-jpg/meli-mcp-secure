@@ -10,7 +10,7 @@ Todos os endpoints são relativos a `https://api.mercadolibre.com` (exceto a aut
 | `GET /items/{id}` | `get_item` |
 | `GET /users/me` | usado por 16 ferramentas para resolver o seller id (`get_my_items`, `get_questions`, `get_orders`, `get_order_messages`, `send_message`, `get_claims`, `get_returns`, `get_seller_reputation`, `manage_question_blacklist`, `get_promotions`, `get_promotion_items`, `add_item_to_promotion`, `get_ads_campaigns`, `get_fulfillment_stock`, `get_mercado_shop`, `get_warehouses`) |
 | `GET /users/{id}/items/search` | `get_my_items` |
-| `GET /items?ids=...` (multiget) | `get_my_items` |
+| `GET /items/bulk?ids=...` (até 20 por chamada) | `get_my_items` |
 | `GET /questions/search` | `get_questions` |
 | `GET /orders/search` | `get_orders` |
 | `GET /sites/{site}/category_predictor/predict` | `predict_category` |
@@ -20,12 +20,12 @@ Todos os endpoints são relativos a `https://api.mercadolibre.com` (exceto a aut
 | `POST /items` | `create_item` |
 | `PUT /items/{id}` | `update_item`, `update_item_status` |
 | `POST /answers` | `answer_question` |
-| `POST /pictures` | `upload_picture`, `upload_video` |
+| `POST /pictures`, `POST /pictures/items/upload` | `upload_picture` |
 | `GET /shipments/{id}` | `get_shipment` |
 | `GET /shipment_labels` | `get_shipment_label` |
-| `GET /messages/packs/{order_id}/sellers/{me}` | `get_order_messages` |
-| `POST /messages/packs/{order_id}/sellers/{me}` | `send_message` |
-| `GET /orders/{order_id}` | `send_message` (descobrir o `buyer.id`) |
+| `GET /messages/packs/{pack_id}/sellers/{me}?tag=post_sale&mark_as_read=false` | `get_order_messages`, `send_message` |
+| `POST /messages/packs/{pack_id}/sellers/{me}[/conversations/{type}]?tag=post_sale` | `send_message` |
+| `GET /orders/{order_id}` | `get_order_messages`, `send_message` (descobrir `pack_id` e `buyer.id`) |
 | `GET /post-purchase/claims/search` | `get_claims` |
 | `GET /post-purchase/claims/{id}` | `get_claim_detail` |
 | `GET /post-purchase/claims/{id}/messages` | `get_claim_detail` |
@@ -42,8 +42,8 @@ Todos os endpoints são relativos a `https://api.mercadolibre.com` (exceto a aut
 | `GET /sites/{site}/categories` | `get_site_categories` |
 | `GET /categories/{id}` | `get_category` |
 | `GET /users/{me}/questions_blacklist` | `manage_question_blacklist` (list) |
-| `POST /users/{user_id}/questions_blacklist` | `manage_question_blacklist` (block) |
-| `DELETE /users/{user_id}/questions_blacklist` | `manage_question_blacklist` (unblock) |
+| `POST /users/{me}/questions_blacklist` | `manage_question_blacklist` (block) |
+| `DELETE /users/{me}/questions_blacklist/{user_id}` | `manage_question_blacklist` (unblock) |
 | `GET /seller-promotions/promotions` | `get_promotions` |
 | `GET /seller-promotions/promotions/{id}/items` | `get_promotion_items` |
 | `POST /seller-promotions/items/{item_id}` | `add_item_to_promotion` |

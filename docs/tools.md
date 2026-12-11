@@ -45,7 +45,7 @@ Lista os anúncios do vendedor autenticado, hidratados com título/status/preço
 | `limit` | int | não | 20 | Máx. de itens (1–100) |
 | `offset` | int | não | — | Deslocamento de paginação |
 
-- **Endpoints:** `GET /users/me` → `GET /users/{me}/items/search` → `GET /items?ids=...` (multiget, até 50 IDs por chamada)
+- **Endpoints:** `GET /users/me` → `GET /users/{me}/items/search` → `GET /items/bulk?ids=...` (até 20 IDs por chamada, repetida até cobrir o `limit`)
 
 ### get_questions — leitura
 
@@ -136,7 +136,6 @@ Cria e PUBLICA um anúncio. Operação real: o item fica público e taxas se apl
 | `description` | string | não | — | Descrição em texto puro (enviada como `plain_text`) |
 | `pictures` | string[] | não | — | URLs de imagens (Meli baixa via `pictures[].source`) |
 | `attributes` | {id, value_name}[] | não | — | Atributos; DEVE incluir todos os obrigatórios da categoria |
-| `video_id` | string | não | — | ID de vídeo enviado com `upload_video` |
 | `shipping` | objeto | não | — | Opções de envio, ex. `{free_shipping: true, mode: "me2"}` |
 
 - **Endpoint:** `POST /items`
@@ -151,19 +150,8 @@ Envia uma imagem para a conta do vendedor e retorna o ID da foto.
 | `url` | string (URL) | um dos dois | — | URL pública da imagem (Meli baixa) |
 | `file_path` | string | um dos dois | — | Caminho absoluto de arquivo local (multipart) |
 
-- **Endpoint:** `POST /pictures` (JSON `{source: url}` ou multipart `file`)
+- **Endpoints:** `POST /pictures` (JSON `{source: url}`) ou `POST /pictures/items/upload` (multipart `file`)
 - **Notas:** exatamente um de `url`/`file_path` é obrigatório — enviar ambos ou nenhum retorna erro. Para imagens já em URL pública, passar a URL direto em `create_item` também funciona.
-
-### upload_video — escrita (upload)
-
-Envia um vídeo local e retorna o `video_id` para anexar a anúncios.
-
-| Parâmetro | Tipo | Obrigatório | Padrão | Descrição |
-|---|---|---|---|---|
-| `file_path` | string | sim | — | Caminho absoluto do vídeo (.mp4, .mov, .avi, .mkv, .webm) |
-
-- **Endpoint:** `POST /pictures` (multipart `file`)
-- **Notas:** extensão validada no cliente; arquivo inexistente ou extensão inválida falha antes de chamar a API. Meli impõe limites de tamanho/duração — arquivos grandes podem ser rejeitados (erro retornado como está).
 
 ---
 
@@ -171,7 +159,7 @@ Envia um vídeo local e retorna o `video_id` para anexar a anúncios.
 
 ### update_item — escrita
 
-Atualiza campos mutáveis de um anúncio: preço, estoque, título ou vídeo. Apenas os campos fornecidos são enviados.
+Atualiza campos mutáveis de um anúncio: preço, estoque ou título. Apenas os campos fornecidos são enviados.
 
 | Parâmetro | Tipo | Obrigatório | Padrão | Descrição |
 |---|---|---|---|---|
@@ -179,7 +167,6 @@ Atualiza campos mutáveis de um anúncio: preço, estoque, título ou vídeo. Ap
 | `price` | number | não | — | Novo preço (> 0) |
 | `available_quantity` | int | não | — | Novo estoque (≥ 0) |
 | `title` | string | não | — | Novo título (máx. 60; só permitido sem vendas) |
-| `video_id` | string | não | — | ID de vídeo da conta do vendedor |
 
 - **Endpoint:** `PUT /items/{item_id}`
 - **Notas:** chamar sem nenhum campo retorna erro local. O título só pode ser alterado enquanto o anúncio não tem vendas.
@@ -221,7 +208,7 @@ Gerencia a blacklist de perguntas: usuários bloqueados não podem fazer novas p
 | `action` | enum (`list`, `block`, `unblock`) | sim | — | `list` é leitura; `block`/`unblock` são escrita |
 | `user_id` | number | para `block`/`unblock` | — | ID do usuário a bloquear/desbloquear |
 
-- **Endpoints:** `GET /users/{me}/questions_blacklist` (list) · `POST /users/{user_id}/questions_blacklist?seller_id={me}` (block) · `DELETE /users/{user_id}/questions_blacklist?seller_id={me}` (unblock)
+- **Endpoints:** `GET /users/{me}/questions_blacklist` (list) · `POST /users/{me}/questions_blacklist` com `{user_id}` (block) · `DELETE /users/{me}/questions_blacklist/{user_id}` (unblock)
 
 ---
 
@@ -260,11 +247,11 @@ Conversa de pós-venda com o comprador de um pedido.
 
 | Parâmetro | Tipo | Obrigatório | Padrão | Descrição |
 |---|---|---|---|---|
-| `order_id` | number | sim | — | ID do pedido (na API de mensagens, pack_id = order id) |
+| `order_id` | number | sim | — | ID do pedido (o servidor busca o `pack_id` dele) |
 | `limit` | int | não | 20 | Máx. de mensagens (1–50) |
 
-- **Endpoint:** `GET /messages/packs/{order_id}/sellers/{me}`
-- **Retorno:** por mensagem: remetente/destinatário (user id + papel), texto, data e flag de lida.
+- **Endpoints:** `GET /orders/{order_id}` (descobre o `pack_id`; usa o id do pedido quando é nulo) → `GET /messages/packs/{pack_id}/sellers/{me}?tag=post_sale&mark_as_read=false`
+- **Retorno:** por mensagem: remetente/destinatário (user id), texto, data e flag de lida. Ler não marca as mensagens como lidas para o vendedor. No Brasil e no Chile, o lado do comprador pode aparecer com o id do agente de mensageria do Mercado Livre.
 
 ### send_message — escrita
 
@@ -275,7 +262,7 @@ Envia mensagem de pós-venda ao comprador de um pedido. Mensagem REAL entregue a
 | `order_id` | number | sim | — | ID do pedido |
 | `text` | string | sim | — | Texto, máx. 350 caracteres |
 
-- **Endpoints:** `GET /orders/{order_id}` (descobre `buyer.id`) → `POST /messages/packs/{order_id}/sellers/{me}`
+- **Endpoints:** `GET /orders/{order_id}` (descobre `pack_id` e `buyer.id`) → `GET /messages/packs/{pack_id}/sellers/{me}` (lê `conversation_status.path`) → `POST /messages/packs/{pack_id}/sellers/{me}[/conversations/{type}]?tag=post_sale`. Desde 02/02/2026, no Brasil e no Chile (e em toda conversa com `/conversations/{type}`), o destinatário é o agente de mensageria do Mercado Livre, não o comprador. O vendedor não pode iniciar a conversa.
 - **Notas:** mensagens passam por moderação — NÃO podem conter links, telefones, e-mails ou redes sociais, sob risco de sanções à conta (até suspensão). O limite de 350 caracteres é validado no schema. **Guarda de conteúdo:** o servidor varre o texto antes de chamar a API e bloqueia e-mails, telefones (formatos BR) e links/domínios, retornando "Message blocked: contains contact info...".
 
 ---

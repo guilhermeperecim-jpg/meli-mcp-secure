@@ -5,7 +5,7 @@
 
 Servidor MCP (Model Context Protocol) para a API do Mercado Livre. É feito para vendedores que querem deixar agentes de IA (Claude, Cursor, Kimi Code e outros) cuidarem da loja: responder perguntas, acompanhar pedidos, envios, reclamações e reputação, e gerenciar anúncios, promoções e Ads.
 
-É uma versão endurecida do [mcp_mercadolivre](https://github.com/gustavossouza/mcp_mercadolivre), de Gustavo Santos. As 42 ferramentas são as mesmas. O que muda é a segurança: um agente que lê textos de compradores e de concorrentes não consegue ser manipulado a alterar a sua conta sem que você veja e aprove.
+É uma versão endurecida do [mcp_mercadolivre](https://github.com/gustavossouza/mcp_mercadolivre), de Gustavo Santos. As ferramentas são as mesmas, menos `upload_video`, removida porque o Mercado Livre não aceita mais vídeo por API. O que muda é a segurança: um agente que lê textos de compradores e de concorrentes não consegue ser manipulado a alterar a sua conta sem que você veja e aprove.
 
 ## Por que uma edição segura
 
@@ -78,7 +78,7 @@ A confirmação usa *elicitation*, um recurso do protocolo MCP. O Claude Code te
 
 Se o seu cliente não tiver esse recurso, toda escrita é recusada com uma mensagem explicando o motivo. Nesse caso, você pode definir `ML_HUMAN_CONFIRMATION=false`. A proteção passa a depender só da aprovação de ferramentas do próprio cliente, então nunca combine isso com modos que aprovam tudo automaticamente.
 
-## Ferramentas disponíveis (42)
+## Ferramentas disponíveis (41)
 
 Legenda: 📖 leitura · ✏️ escrita (operação real na conta)
 
@@ -102,7 +102,6 @@ Legenda: 📖 leitura · ✏️ escrita (operação real na conta)
 | `get_listing_prices` | 📖 | Estima as taxas de venda por tipo de anúncio para um dado preço |
 | `create_item` | ✏️ | Cria e publica um novo anúncio |
 | `upload_picture` | ✏️ | Faz upload de imagem (URL pública ou arquivo local) e retorna o ID da foto |
-| `upload_video` | ✏️ | Faz upload de vídeo (arquivo local) e retorna o `video_id` para anexar ao anúncio |
 
 ### Gestão de anúncios
 
@@ -208,8 +207,8 @@ Legenda: 📖 leitura · ✏️ escrita (operação real na conta)
 1. **`predict_category`** com o título do produto → obtém o `category_id` ideal.
 2. **`get_category_attributes`** com a categoria escolhida → descobre os atributos obrigatórios.
 3. *(opcional)* **`get_listing_types`** e **`get_listing_prices`** → escolhe o tipo de anúncio e estima as taxas.
-4. *(opcional)* **`upload_picture`** e/ou **`upload_video`** → envia as mídias locais antes, caso não estejam em URLs públicas, e guarda os IDs retornados.
-5. **`create_item`** com todos os atributos obrigatórios preenchidos (e `video_id` se houver vídeo) → publica o anúncio.
+4. *(opcional)* **`upload_picture`** → envia as imagens locais antes, caso não estejam em URLs públicas, e guarda os IDs retornados.
+5. **`create_item`** com todos os atributos obrigatórios preenchidos → publica o anúncio.
 
 Se o Mercado Livre rejeitar a criação com erro de validação, o corpo completo do erro é retornado — basta corrigir os campos indicados e tentar novamente.
 
@@ -243,10 +242,10 @@ Só valem com `ML_READ_ONLY=false`. Em somente leitura, o servidor expõe 32 fer
 
 | Perfil | Ferramentas | Total |
 |---|---|---|
-| `all` (padrão) | Todas | 42 |
+| `all` (padrão) | Todas | 41 |
 | `leitura` | Apenas leitura | 31 |
 | `vendas` | Leitura, responder perguntas, mensagens ao comprador, mensagens em reclamações, blacklist de perguntas | 35 |
-| `publicacao` | Leitura, criar e atualizar anúncios, upload de mídia, opt-in de catálogo | 37 |
+| `publicacao` | Leitura, criar e atualizar anúncios, upload de imagens, opt-in de catálogo | 36 |
 
 ### Log de auditoria
 
@@ -298,12 +297,8 @@ Os tokens ficam no volume `mcp-mercadolivre_meli-data` (`/app/data` dentro do co
 
 ## Limitações conhecidas
 
-Estes pontos vêm do projeto original e não foram verificados contra a API real. Na pior hipótese, a chamada falha, sem efeito colateral:
-
-- `upload_video` envia para o endpoint de fotos.
-- `manage_question_blacklist` (`block`/`unblock`) pode estar usando o usuário errado na URL.
-- `get_my_items` aceita até 100 itens, mas detalha só 50.
-- `send_message` usa o id do pedido como id do pacote, o que pode falhar em compras de carrinho.
+- **Vídeos:** o Mercado Livre desativou vídeos do YouTube nos anúncios em setembro de 2024. Os Clips, que os substituem, não têm envio por API para vendedores locais: envie pelo app ou site do Mercado Livre.
+- **Sem teste em conta real:** mensagens, blacklist de perguntas, `get_my_items` e upload de imagem seguem a documentação oficial (conferida em dezembro de 2026) e são testados contra uma API simulada, não contra uma loja real.
 
 Correções com teste contra uma conta real são bem-vindas.
 
