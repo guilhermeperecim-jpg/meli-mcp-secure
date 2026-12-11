@@ -21,9 +21,10 @@ export function loadTokens(): StoredTokens | null {
 
 export function saveTokens(tokens: StoredTokens): void {
   fs.mkdirSync(path.dirname(config.tokensFile), { recursive: true });
-  fs.writeFileSync(config.tokensFile, JSON.stringify(tokens, null, 2), {
-    mode: 0o600,
-  });
+  // write-then-rename so another process never reads a half-written file
+  const tmp = `${config.tokensFile}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(tokens, null, 2), { mode: 0o600 });
+  fs.renameSync(tmp, config.tokensFile);
   enforceTokenPermissions();
 }
 

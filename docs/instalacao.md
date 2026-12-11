@@ -2,31 +2,20 @@
 
 Este guia assume que você **nunca** usou MCP nem a API do Mercado Livre. Siga os passos na ordem e, ao final, você terá um assistente de IA (Claude, Cursor ou Kimi Code) conversando com a sua conta de vendedor do Mercado Livre.
 
-## Caminho rápido (npm)
-
-Se o pacote estiver publicado no npm, você não precisa clonar nem compilar nada:
-
-```bash
-mkdir -p ~/mcp-meli && cd ~/mcp-meli
-npx -y -p @gustavohssouza/mcp-mercadolivre mcp-mercadolivre-auth
-```
-
-Depois configure o cliente MCP com `"command": "npx"` e `"args": ["-y", "@gustavohssouza/mcp-mercadolivre"]` — o JSON completo está no [README](../README.md#via-npm-recomendado--sem-clonar-o-repositório). Você ainda precisa criar o aplicativo no portal de devs ([Passo 2](#passo-2--criar-o-aplicativo-no-portal-de-desenvolvedores-do-mercado-livre)) antes de autenticar.
-
-O guia completo abaixo usa a instalação a partir do código-fonte (clone), que também serve para quem quer contribuir.
+> **Não use `npx @gustavohssouza/mcp-mercadolivre`.** Esse comando instala o projeto original, sem as proteções desta edição. Instale a partir do código-fonte, como abaixo.
 
 ---
 
 ## Pré-requisitos
 
-### Node.js 18 ou superior
+### Node.js 20 ou superior
 
 1. Baixe e instale a versão LTS em [nodejs.org](https://nodejs.org/) (o botão grande verde já serve).
 2. Verifique no terminal:
    ```bash
    node -v
    ```
-   Deve aparecer algo como `v20.x.x` — qualquer versão **18 ou maior** funciona.
+   Deve aparecer algo como `v20.x.x` — qualquer versão **20 ou maior** funciona.
 
 ### Git
 
@@ -41,8 +30,8 @@ O guia completo abaixo usa a instalação a partir do código-fonte (clone), que
 ## Passo 1 — Clonar o repositório
 
 ```bash
-git clone https://github.com/gustavossouza/mcp_mercadolivre
-cd mcp_mercadolivre
+git clone https://github.com/guilhermeperecim-jpg/meli-mcp-secure.git
+cd meli-mcp-secure
 ```
 
 ## Passo 2 — Criar o aplicativo no portal de desenvolvedores do Mercado Livre
@@ -52,8 +41,9 @@ cd mcp_mercadolivre
 3. Clique em **Criar nova aplicação** ("Create new application") e preencha:
    - **Nome**: algo como `meu-mcp` (só você verá).
    - **Tipo de solução**: pode escolher a opção genérica/outros.
-   - **Redirect URI**: `http://localhost:3333/callback` — **exatamente assim**, com porta e caminho.
-     > Se o formulário recusar a URL `http://localhost`, cadastre temporariamente `https://localhost/callback` — o `http://localhost:3333/callback` ainda funcionará na hora de autenticar (veja Solução de problemas no [README](../README.md#solução-de-problemas)).
+   - **Redirect URI**: `http://localhost:3333/callback`, **exatamente assim**, com a porta e o caminho.
+     > Se o formulário exigir HTTPS, cadastre `https://localhost:3333/callback` e coloque o mesmo valor em `ML_REDIRECT_URI` no `.env`. Depois de autorizar, troque `https` por `http` na barra de endereço do navegador (veja Solução de problemas no [README](../README.md#solução-de-problemas)).
+   - **Permissões funcionais**: ative as áreas que o agente vai usar, como "Vendas e envios", "Comunicação pré e pós-venda", "Publicação e sincronização" e "Métricas do negócio". Se o agente só vai ler, escolha "Somente leitura": assim o próprio Mercado Livre recusa qualquer alteração.
    - **Scopes** (permissões): marque **`read`**, **`write`** e **`offline_access`**.
      - `read`: ler anúncios, pedidos, perguntas...
      - `write`: criar/editar anúncios, responder perguntas...
@@ -97,7 +87,7 @@ O que vai acontecer:
 3. O navegador é redirecionado para `localhost:3333` e mostra **"Autenticacao concluida!"** — pode fechar a aba.
 4. No terminal aparece `Tokens saved to .../tokens.json`.
 
-Pronto! O servidor guarda os tokens em `tokens.json` e os renova sozinho (o access token dura 6h; a renovação é automática graças ao scope `offline_access`).
+Pronto! O servidor guarda os tokens em `~/.mcp-mercadolivre/tokens.json` e os renova sozinho (o access token dura 6h; a renovação é automática graças ao scope `offline_access`).
 
 ## Passo 6 — Conectar no seu cliente MCP
 
@@ -176,7 +166,7 @@ Abra uma conversa nova no seu cliente e experimente pedir:
 - **"Busque o preço médio de 'cafeteira espresso' no Mercado Livre"** → usa `search_products`
 - **"Quero anunciar um iPhone 13 128GB. Me ajude a criar o anúncio"** → o assistente segue o fluxo `predict_category` → `get_category_attributes` → `create_item` (confirme os dados antes de publicar!)
 
-> Dica: ferramentas de escrita (criar anúncio, responder perguntas, enviar mensagens) fazem alterações reais na sua conta. O assistente foi instruído a pedir confirmação, mas sempre revise antes de aprovar.
+> O servidor começa em **somente leitura**. Quando você liberar a escrita (`ML_READ_ONLY=false`), cada alteração real (criar anúncio, responder pergunta, enviar mensagem) abre uma janela de confirmação no seu cliente. Leia o que ela mostra antes de aceitar.
 
 ## Problemas?
 

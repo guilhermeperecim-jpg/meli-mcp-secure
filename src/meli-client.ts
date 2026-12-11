@@ -15,6 +15,21 @@ export class MeliApiError extends Error {
 
 type QueryParams = Record<string, string | number | undefined>;
 
+// Tool ids are interpolated into paths; refuse anything that could climb out
+// of the intended endpoint ("..", encoded chars) or smuggle a query string.
+export function buildUrl(path: string, params?: QueryParams): URL {
+  if (/\.\.|[%?#\\]/.test(path)) {
+    throw new Error(`Refused suspicious API path: ${path}`);
+  }
+  const url = new URL(BASE_URL + path);
+  for (const [key, value] of Object.entries(params ?? {})) {
+    if (value !== undefined && value !== "") {
+      url.searchParams.set(key, String(value));
+    }
+  }
+  return url;
+}
+
 interface RequestOptions {
   params?: QueryParams;
   body?: unknown;
@@ -27,14 +42,8 @@ async function request<T>(
   opts: RequestOptions = {},
   retried = false
 ): Promise<T> {
+  const url = buildUrl(path, opts.params);
   const token = await getValidAccessToken();
-
-  const url = new URL(BASE_URL + path);
-  for (const [key, value] of Object.entries(opts.params ?? {})) {
-    if (value !== undefined && value !== "") {
-      url.searchParams.set(key, String(value));
-    }
-  }
 
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
@@ -106,13 +115,8 @@ export async function meliGetRaw(
   accept = "application/octet-stream",
   retried = false
 ): Promise<{ contentType: string; data: Buffer }> {
+  const url = buildUrl(path, params);
   const token = await getValidAccessToken();
-  const url = new URL(BASE_URL + path);
-  for (const [key, value] of Object.entries(params ?? {})) {
-    if (value !== undefined && value !== "") {
-      url.searchParams.set(key, String(value));
-    }
-  }
   const res = await fetch(url, {
     method: "GET",
     headers: { Authorization: `Bearer ${token}`, Accept: accept },

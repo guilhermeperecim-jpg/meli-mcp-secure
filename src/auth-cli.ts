@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import http from "node:http";
 import { exec } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { buildAuthUrl, exchangeCodeForTokens } from "./auth.js";
 import { config } from "./config.js";
 import { loadTokens } from "./token-store.js";
@@ -16,13 +17,20 @@ if (!config.clientId || !config.clientSecret) {
   process.exit(1);
 }
 
-const authUrl = buildAuthUrl();
+// CSRF guard: only a callback carrying this value came from our own login
+const state = randomUUID();
+const authUrl = buildAuthUrl(state);
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url ?? "/", `http://localhost:${PORT}`);
   if (url.pathname !== CALLBACK_PATH) {
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
     res.end("Not found");
+    return;
+  }
+  if (url.searchParams.get("state") !== state) {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Invalid 'state': this callback is not from the login started here.");
     return;
   }
   const code = url.searchParams.get("code");
@@ -65,7 +73,7 @@ server.listen(PORT, () => {
     process.platform === "darwin"
       ? "open"
       : process.platform === "win32"
-        ? "start"
+        ? 'start ""' // start treats the first quoted arg as a window title
         : "xdg-open";
   exec(`${opener} "${authUrl}"`, (err) => {
     if (err) {

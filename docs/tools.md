@@ -248,7 +248,7 @@ Baixa a etiqueta de envio do Mercado Envios e salva em arquivo local.
 | `response_type` | enum (`pdf`, `zpl2`) | não | `pdf` | Formato da etiqueta (ZPL2 para impressoras térmicas Zebra) |
 
 - **Endpoint:** `GET /shipment_labels?shipment_ids={id}&response_type={pdf|zpl2}` (conteúdo binário)
-- **Notas:** salva em `labels/label_{shipment_id}.{pdf|zpl}` na raiz do projeto e retorna o caminho absoluto + tamanho. A etiqueta só existe após `ready_to_ship`; tipos logísticos como `flex`/`self_service` podem não ter etiqueta — o erro do Meli é retornado como está (a resposta JSON de erro é detectada via content-type, não salva como "etiqueta").
+- **Notas:** salva em `labels/label_{shipment_id}.{pdf|zpl}` na pasta do `tokens.json` (padrão `~/.mcp-mercadolivre/`) e retorna o caminho absoluto + tamanho. A etiqueta só existe após `ready_to_ship`; tipos logísticos como `flex`/`self_service` podem não ter etiqueta — o erro do Meli é retornado como está (a resposta JSON de erro é detectada via content-type, não salva como "etiqueta").
 
 ---
 

@@ -5,11 +5,12 @@ const AUTH_URL = "https://auth.mercadolivre.com.br/authorization";
 const TOKEN_URL = "https://api.mercadolibre.com/oauth/token";
 const REFRESH_MARGIN_MS = 5 * 60 * 1000;
 
-export function buildAuthUrl(): string {
+export function buildAuthUrl(state: string): string {
   const params = new URLSearchParams({
     response_type: "code",
     client_id: config.clientId,
     redirect_uri: config.redirectUri,
+    state,
   });
   return `${AUTH_URL}?${params.toString()}`;
 }
@@ -75,9 +76,17 @@ export async function refreshTokens(): Promise<StoredTokens> {
     client_id: config.clientId,
     client_secret: config.clientSecret,
     refresh_token: current.refresh_token,
-  }).finally(() => {
-    refreshPromise = null;
-  });
+  })
+    .catch((err) => {
+      // Another server process (one per agent) may have used this single-use
+      // refresh token first; if it saved newer tokens, use those.
+      const latest = loadTokens();
+      if (latest && latest.refresh_token !== current.refresh_token) return latest;
+      throw err;
+    })
+    .finally(() => {
+      refreshPromise = null;
+    });
   return refreshPromise;
 }
 

@@ -1,3 +1,6 @@
+# fixed project name, so the volume is always mcp-mercadolivre_meli-data
+name: mcp-mercadolivre
+
 services:
   mcp-mercadolivre:
     build: .

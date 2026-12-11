@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -7,20 +8,16 @@ export const rootDir = path.resolve(
   ".."
 );
 
-// .env is loaded from the current working directory first (npx / MCP client
-// launches), falling back to the package directory (local clone). Missing
-// .env is fine when env vars are provided directly by the MCP client config.
+// .env is loaded only from the server's own folder, never the cwd: MCP clients
+// start the server inside arbitrary projects whose .env could loosen the
+// safety settings. Missing .env is fine when the MCP client config sets env.
 function loadDotEnv(): void {
-  let content: string | undefined;
-  for (const dir of [process.cwd(), rootDir]) {
-    try {
-      content = fs.readFileSync(path.join(dir, ".env"), "utf8");
-      break;
-    } catch {
-      // try next location
-    }
+  let content: string;
+  try {
+    content = fs.readFileSync(path.join(rootDir, ".env"), "utf8");
+  } catch {
+    return;
   }
-  if (content === undefined) return;
   for (const line of content.split("\n")) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("#")) continue;
@@ -40,25 +37,24 @@ function loadDotEnv(): void {
 
 loadDotEnv();
 
-// Tokens live in the cwd (npx: where you ran the auth command; overridable
-// via ML_TOKENS_FILE). A pre-existing tokens.json in the package directory
-// keeps local-clone setups working when launched from another directory.
-function resolveTokensFile(): string {
-  if (process.env.ML_TOKENS_FILE) return process.env.ML_TOKENS_FILE;
-  const cwdFile = path.join(process.cwd(), "tokens.json");
-  const pkgFile = path.join(rootDir, "tokens.json");
-  if (fs.existsSync(pkgFile) && !fs.existsSync(cwdFile)) return pkgFile;
-  return cwdFile;
-}
+// Tokens live in a fixed per-user folder, never in the cwd: MCP clients start
+// the server from arbitrary (often git-tracked) project folders.
+const tokensFile =
+  process.env.ML_TOKENS_FILE ??
+  path.join(os.homedir(), ".mcp-mercadolivre", "tokens.json");
 
 export const config = {
   clientId: process.env.ML_CLIENT_ID ?? "",
   clientSecret: process.env.ML_CLIENT_SECRET ?? "",
   siteId: process.env.ML_SITE_ID ?? "MLB",
   redirectUri: process.env.ML_REDIRECT_URI ?? "http://localhost:3333/callback",
-  tokensFile: resolveTokensFile(),
-  readOnly: ["true", "1"].includes(
-    (process.env.ML_READ_ONLY ?? "").toLowerCase()
-  ),
-  toolProfile: process.env.ML_TOOL_PROFILE ?? "all",
+  tokensFile,
+  // audit.log and labels/ sit next to the tokens (the package dir is the npx cache)
+  dataDir: path.dirname(tokensFile),
+  // raw values, validated (fail-closed) by resolveSafety()
+  readOnly: process.env.ML_READ_ONLY,
+  toolProfile: process.env.ML_TOOL_PROFILE,
+  maxPriceChangePct: process.env.ML_MAX_PRICE_CHANGE_PCT,
+  humanConfirmation: process.env.ML_HUMAN_CONFIRMATION,
+  maxWritesPerSession: process.env.ML_MAX_WRITES_PER_SESSION,
 };

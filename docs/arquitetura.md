@@ -103,7 +103,8 @@ Detalhes importantes:
 - **Parser de `.env` sem dependências**: o projeto só precisa de 4 variáveis; um parser simples (chave=valor, aspas, comentários) evita puxar `dotenv` para isso.
 - **tokens.json com modo 0600**: o arquivo contém credenciais de acesso à conta do vendedor; permissões restritas ao dono reduzem exposição. O caminho pode ser sobrescrito por `ML_TOKENS_FILE` (usado no Docker para apontar ao volume persistente).
 - **`fetch` nativo**: Node 18+ já traz `fetch`, `FormData` e `Blob` — sem axios/got.
-- **Resolução da raiz por `import.meta.url`**: `.env` e `tokens.json` são resolvidos a partir da localização do código (raiz do projeto), não do `cwd` — assim o servidor funciona independente do diretório de onde o cliente MCP o inicia.
+- **`.env` só da pasta do servidor, tokens na pasta do usuário**: o `.env` é lido a partir de `import.meta.url` (raiz do projeto), nunca do `cwd`, porque o cliente MCP inicia o servidor dentro de projetos arbitrários e o `.env` de um deles poderia afrouxar as travas. Os tokens ficam em `~/.mcp-mercadolivre/`, fora de qualquer pasta versionada.
+- **Uma porta única para todas as ferramentas**: `registerTool` em `index.ts` aplica perfil e somente leitura, limite de alterações, confirmação humana (elicitation), audit log e a limpeza/cercamento das respostas. Nenhuma ferramenta conversa com o modelo sem passar por ela. Detalhes em [SECURITY.md](../SECURITY.md).
 
 ## Arquivos em src/
 
@@ -114,4 +115,5 @@ Detalhes importantes:
 | `auth.ts` | OAuth 2.0: monta a URL de autorização, troca `code` por tokens, faz refresh com deduplicação de concorrência e persiste sempre os dois tokens (rotação). |
 | `auth-cli.ts` | CLI standalone (`npm run auth`): sobe servidor HTTP em `localhost:3333`, abre o navegador na URL de autorização, captura o `code` no `/callback`, troca por tokens e encerra. |
 | `token-store.ts` | Leitura/escrita de `tokens.json` (`access_token`, `refresh_token`, `expires_at`), com permissão 0600 e criação do diretório pai. |
-| `config.ts` | Carrega `.env` com parser próprio (sem dependências), exporta `config` (clientId, clientSecret, siteId, redirectUri, tokensFile) e `rootDir`. |
+| `config.ts` | Carrega `.env` da pasta do servidor com parser próprio e exporta `config` (credenciais, site, redirect, caminho dos tokens e os valores crus das travas). |
+| `safety.ts` | Valida as travas (fail closed), perfis, filtro de contato, remoção de caracteres invisíveis, quarentena de prompt injection, cercamento das respostas, limite de preço e audit log. |
