@@ -45,7 +45,7 @@ O modelo de ameaças completo e o que **não** é coberto estão no [SECURITY.md
 
 Pré-requisitos:
 
-- Node.js 20 ou superior, e Git.
+- Node.js 22 ou superior, e Git.
 - Um aplicativo criado no [DevCenter do Mercado Livre](https://developers.mercadolivre.com.br/devcenter). O passo a passo está no [guia de instalação](docs/instalacao.md).
 
 ```bash

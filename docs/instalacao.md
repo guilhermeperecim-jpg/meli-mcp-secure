@@ -8,14 +8,14 @@ Este guia assume que você **nunca** usou MCP nem a API do Mercado Livre. Siga o
 
 ## Pré-requisitos
 
-### Node.js 20 ou superior
+### Node.js 22 ou superior
 
 1. Baixe e instale a versão LTS em [nodejs.org](https://nodejs.org/) (o botão grande verde já serve).
 2. Verifique no terminal:
    ```bash
    node -v
    ```
-   Deve aparecer algo como `v20.x.x` — qualquer versão **20 ou maior** funciona.
+   Deve aparecer algo como `v22.x.x` — qualquer versão **22 ou maior** funciona.
 
 ### Git
 
