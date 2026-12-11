@@ -14,7 +14,6 @@ export const ALL_TOOLS: readonly string[] = [
   "get_listing_prices",
   "create_item",
   "upload_picture",
-  "upload_video",
   "update_item",
   "update_item_status",
   "answer_question",
@@ -50,7 +49,6 @@ export const ALL_TOOLS: readonly string[] = [
 export const WRITE_TOOLS: Set<string> = new Set([
   "create_item",
   "upload_picture",
-  "upload_video",
   "update_item",
   "update_item_status",
   "answer_question",
@@ -76,7 +74,6 @@ export const PROFILES: Record<string, Set<string>> = {
     ...READ_TOOLS,
     "create_item",
     "upload_picture",
-    "upload_video",
     "update_item",
     "update_item_status",
     "create_catalog_listing",

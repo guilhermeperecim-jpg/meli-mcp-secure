@@ -361,22 +361,24 @@ registerTool(
         paging?: { total?: number };
       }>(`/users/${userId}/items/search`, { status, limit, offset });
       const ids = search.results ?? [];
-      if (ids.length === 0) {
-        return ok({ total: search.paging?.total ?? 0, items: [] });
+      const items: Array<Record<string, unknown>> = [];
+      // /items/bulk (which replaced /items?ids=) answers at most 20 ids per call
+      for (let i = 0; i < ids.length; i += 20) {
+        const bulk = await meliGet<
+          Array<{ status_code: number; body?: Record<string, unknown> }>
+        >("/items/bulk", { ids: ids.slice(i, i + 20).join(",") });
+        for (const { status_code, body } of bulk) {
+          if (status_code !== 200 || !body) continue;
+          items.push({
+            id: body.id,
+            title: body.title,
+            status: body.status,
+            price: body.price,
+            currency: body.currency_id,
+            permalink: body.permalink,
+          });
+        }
       }
-      const multi = await meliGet<
-        Array<{ code: number; body?: Record<string, unknown> }>
-      >("/items", { ids: ids.slice(0, 50).join(",") });
-      const items = multi
-        .filter((entry) => entry.code === 200 && entry.body)
-        .map((entry) => ({
-          id: entry.body!.id,
-          title: entry.body!.title,
-          status: entry.body!.status,
-          price: entry.body!.price,
-          currency: entry.body!.currency_id,
-          permalink: entry.body!.permalink,
-        }));
       return ok({ total: search.paging?.total ?? items.length, items });
     } catch (err) {
       return fail(err);
@@ -724,10 +726,6 @@ registerTool(
         )
         .optional()
         .describe("Item attributes; MUST include all attributes marked required by get_category_attributes"),
-      video_id: z
-        .string()
-        .optional()
-        .describe("Id of a video previously uploaded to the seller's account"),
       shipping: z
         .record(z.string(), z.unknown())
         .optional()
@@ -754,7 +752,6 @@ registerTool(
         body.pictures = input.pictures.map((url) => ({ source: url }));
       }
       if (input.attributes !== undefined) body.attributes = input.attributes;
-      if (input.video_id !== undefined) body.video_id = input.video_id;
       if (input.shipping !== undefined) body.shipping = input.shipping;
 
       const created = await meliPost<Record<string, unknown>>("/items", body);
@@ -775,7 +772,7 @@ registerTool(
   "update_item",
   {
     description:
-      "Update mutable fields of an existing listing owned by the authenticated seller: price, stock (available_quantity), title or video. Use this for price changes and stock adjustments; to change visibility (pause/activate/close) use update_item_status instead. Only the provided fields are sent. Gotcha: the title can only be changed while the item has no sales — once units are sold, Meli rejects title updates. Returns the updated item id, price, available_quantity and status.",
+      "Update mutable fields of an existing listing owned by the authenticated seller: price, stock (available_quantity) or title. Use this for price changes and stock adjustments; to change visibility (pause/activate/close) use update_item_status instead. Only the provided fields are sent. Gotcha: the title can only be changed while the item has no sales — once units are sold, Meli rejects title updates. Returns the updated item id, price, available_quantity and status.",
     inputSchema: {
       item_id: z
         .string()
@@ -792,20 +789,15 @@ registerTool(
         .max(60)
         .optional()
         .describe("New title (max 60 chars); only allowed while the item has no sales"),
-      video_id: z
-        .string()
-        .optional()
-        .describe("Id of a video previously uploaded to the seller's account"),
     },
   },
-  async ({ item_id, price, available_quantity, title, video_id }) => {
+  async ({ item_id, price, available_quantity, title }) => {
     try {
       const body: Record<string, unknown> = {};
       if (price !== undefined) body.price = price;
       if (available_quantity !== undefined)
         body.available_quantity = available_quantity;
       if (title !== undefined) body.title = title;
-      if (video_id !== undefined) body.video_id = video_id;
       if (Object.keys(body).length === 0) {
         return fail(new Error("Provide at least one field to update."));
       }
@@ -955,7 +947,7 @@ registerTool(
           path.basename(file_path!)
         );
         picture = await meliPostForm<Record<string, unknown>>(
-          "/pictures",
+          "/pictures/items/upload",
           form
         );
       }
@@ -978,56 +970,6 @@ registerTool(
 );
 
 const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
-const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".avi", ".mkv", ".webm"]);
-
-registerTool(
-  "upload_video",
-  {
-    description:
-      "Upload a product video from a local file to the seller's Mercado Livre account and get back a video_id. Pass that video_id to create_item or update_item to attach the video to a listing. Only local files are supported (mp4, mov, avi, mkv, webm). Meli enforces size/duration limits on product videos — very large or long files are rejected by the API, and in that case the API error is returned as-is so you can adjust the file and retry. Returns the video_id plus basic response info (id, max size/quality when present).",
-    inputSchema: {
-      file_path: z
-        .string()
-        .describe("Absolute path to a local video file (.mp4, .mov, .avi, .mkv or .webm)"),
-    },
-  },
-  async ({ file_path }) => {
-    try {
-      const ext = path.extname(file_path).toLowerCase();
-      if (!VIDEO_EXTENSIONS.has(ext)) {
-        return fail(
-          new Error(
-            `Unsupported video extension '${ext || "(none)"}'; expected one of: ${[...VIDEO_EXTENSIONS].join(", ")}.`
-          )
-        );
-      }
-      let buffer: Buffer;
-      try {
-        buffer = await readFile(file_path);
-      } catch {
-        return fail(new Error(`File not found or unreadable: ${file_path}`));
-      }
-      const form = new FormData();
-      form.append(
-        "file",
-        new Blob([new Uint8Array(buffer)]),
-        path.basename(file_path)
-      );
-      const video = await meliPostForm<Record<string, unknown>>(
-        "/pictures",
-        form
-      );
-      return ok({
-        video_id: video.video_id ?? video.id,
-        id: video.id,
-        max_size: video.max_size,
-        quality: video.quality,
-      });
-    } catch (err) {
-      return fail(err);
-    }
-  }
-);
 
 // ---------------------------------------------------------------------------
 // Envios
@@ -1127,11 +1069,23 @@ registerTool(
 // Mensagens (pós-venda)
 // ---------------------------------------------------------------------------
 
+// Since 2026-02-02 Meli's messaging agents sit between buyer and seller, so a
+// reply is addressed to the site's agent, not the buyer
+// (developers.mercadolivre.com.br/pt_br/mensagens-post-venda). MLU = other sites.
+const MESSAGING_AGENTS: Record<string, number> = {
+  MLB: 3037675074,
+  MLC: 3020819166,
+  MCO: 3037204123,
+  MLM: 3037204279,
+  MLA: 3037674934,
+  MLU: 3037204685,
+};
+
 registerTool(
   "get_order_messages",
   {
     description:
-      "Read the post-sale message conversation with the buyer of a specific order. Use this to see what the buyer asked after the purchase (delivery questions, invoice requests, etc.). The pack id in the messaging API equals the order id. Returns each message with sender/recipient (user id + role, e.g. 'buyer'/'seller'), text, date (ISO 8601) and whether it was read. To reply, use send_message with the same order id.",
+      "Read the post-sale message conversation with the buyer of a specific order. Use this to see what the buyer asked after the purchase (delivery questions, invoice requests, etc.). Reading does not mark the messages as read for the seller. In Brazil and Chile the buyer's side may show Mercado Livre's messaging agent user id instead of the buyer's. Returns each message with sender/recipient user ids, text, date (ISO 8601) and whether it was read. To reply, use send_message with the same order id.",
     inputSchema: {
       order_id: z
         .number()
@@ -1149,22 +1103,28 @@ registerTool(
   async ({ order_id, limit }) => {
     try {
       const sellerId = await getMyUserId();
+      const order = await meliGet<{ pack_id?: number | null }>(
+        `/orders/${order_id}`
+      );
       const data = await meliGet<{
         paging?: { total?: number };
         messages?: Array<Record<string, unknown>>;
-      }>(`/messages/packs/${order_id}/sellers/${sellerId}`, { limit });
+      }>(`/messages/packs/${order.pack_id ?? order_id}/sellers/${sellerId}`, {
+        tag: "post_sale",
+        mark_as_read: "false", // an agent reading must not hide unread messages from the seller
+        limit,
+      });
       const messages = (data.messages ?? []).map((m) => {
-        const to = m.to as
-          | { user_id?: number; role?: string }
-          | Array<{ user_id?: number; role?: string }>
+        const dates = m.message_date as
+          | { created?: string; read?: string | null }
           | undefined;
         return {
           id: m.id,
           from: m.from,
-          to,
+          to: m.to,
           text: m.text,
-          date: m.date,
-          read: Boolean(m.date_read ?? m.read),
+          date: dates?.created ?? m.date,
+          read: Boolean(dates?.read ?? m.date_read),
         };
       });
       return ok({ total: data.paging?.total ?? messages.length, messages });
@@ -1178,7 +1138,7 @@ registerTool(
   "send_message",
   {
     description:
-      "Send a post-sale message to the buyer of a specific order — this is a REAL message delivered to the buyer, so confirm the exact text with the user before sending. Only for post-sale communication tied to an order. Important Mercado Livre moderation rules: messages are moderated and must NOT contain contact information — no links, phone numbers, e-mails or social media handles; violations can lead to sanctions on the seller's account, up to suspension. Text is limited to 350 characters. Use get_order_messages first to read the conversation context. Returns the sent message id, moderation status and date.",
+      "Send a post-sale message to the buyer of a specific order — this is a REAL message delivered to the buyer, so confirm the exact text with the user before sending. Only for post-sale communication tied to an order. Important Mercado Livre moderation rules: messages are moderated and must NOT contain contact information — no links, phone numbers, e-mails or social media handles; violations can lead to sanctions on the seller's account, up to suspension. Text is limited to 350 characters. The seller cannot start a conversation: the buyer must have written first. Use get_order_messages first to read the conversation context. Returns the sent message id, moderation status and date.",
     inputSchema: {
       order_id: z
         .number()
@@ -1195,18 +1155,29 @@ registerTool(
         return fail(new Error(CONTACT_INFO_MESSAGE));
       }
       const sellerId = await getMyUserId();
-      const order = await meliGet<{ buyer?: { id?: number } }>(
-        `/orders/${order_id}`
-      );
-      const buyerId = order.buyer?.id;
-      if (!buyerId) {
+      const order = await meliGet<{
+        pack_id?: number | null;
+        buyer?: { id?: number };
+      }>(`/orders/${order_id}`);
+      const base = `/messages/packs/${order.pack_id ?? order_id}/sellers/${sellerId}`;
+      const { conversation_status } = await meliGet<{
+        conversation_status?: { path?: string };
+      }>(base, { tag: "post_sale", mark_as_read: "false", limit: 1 });
+      // A conversation handled by Meli's messaging agent is answered on its own path
+      const type = conversation_status?.path?.match(/\/conversations\/([\w-]+)$/)?.[1];
+      const viaAgent = type !== undefined || ["MLB", "MLC"].includes(config.siteId);
+      const to = viaAgent
+        ? MESSAGING_AGENTS[config.siteId] ?? MESSAGING_AGENTS.MLU
+        : order.buyer?.id;
+      if (!to) {
         return fail(
           new Error(`Could not find the buyer of order ${order_id}.`)
         );
       }
       const sent = await meliPost<Record<string, unknown>>(
-        `/messages/packs/${order_id}/sellers/${sellerId}`,
-        { from: { user_id: sellerId }, to: { user_id: buyerId }, text }
+        type ? `${base}/conversations/${type}` : base,
+        { from: { user_id: sellerId }, to: { user_id: to }, text },
+        { tag: "post_sale" }
       );
       return ok({
         id: sent.id,
@@ -1919,16 +1890,14 @@ registerTool(
         );
       }
       if (action === "block") {
-        await meliPost<unknown>(
-          `/users/${user_id}/questions_blacklist`,
-          undefined,
-          { seller_id: sellerId }
-        );
+        await meliPost<unknown>(`/users/${sellerId}/questions_blacklist`, {
+          user_id,
+        });
         return ok({ action, user_id, blocked: true });
       }
-      await meliDelete<unknown>(`/users/${user_id}/questions_blacklist`, {
-        seller_id: sellerId,
-      });
+      await meliDelete<unknown>(
+        `/users/${sellerId}/questions_blacklist/${user_id}`
+      );
       return ok({ action, user_id, blocked: false });
     } catch (err) {
       return fail(err);

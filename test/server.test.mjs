@@ -1,16 +1,22 @@
 // End-to-end: starts the real server over stdio with a throwaway tokens dir,
-// so no real account is ever touched (no tokens = every API call fails early).
+// so no real account is ever touched (no tokens = every API call fails early;
+// with `api`, fetch is replaced by the fake API in fake-api.mjs).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
-async function start(env, elicit) {
+async function start(env, elicit, api = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-meli-test-"));
+  if (api) {
+    const tokens = { access_token: "fake", refresh_token: "fake", expires_at: Date.now() + 3600e3 };
+    fs.writeFileSync(path.join(dir, "tokens.json"), JSON.stringify(tokens));
+  }
   const client = new Client(
     { name: "test", version: "1" },
     elicit ? { capabilities: { elicitation: {} } } : {}
@@ -19,10 +25,15 @@ async function start(env, elicit) {
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
-      args: [path.resolve("dist/index.js")],
+      args: [
+        ...(api ? ["--import", pathToFileURL(path.resolve("test/fake-api.mjs")).href] : []),
+        path.resolve("dist/index.js"),
+      ],
       env: {
         ...getDefaultEnvironment(),
+        FAKE_API_LOG: path.join(dir, "api.log"),
         ML_TOKENS_FILE: path.join(dir, "tokens.json"),
+        ML_SITE_ID: "MLB",
         ML_CLIENT_ID: "test",
         ML_CLIENT_SECRET: "test",
         // explicit, so a local .env cannot change what is being tested
@@ -35,10 +46,12 @@ async function start(env, elicit) {
       stderr: "ignore",
     })
   );
-  const audit = () =>
-    fs.readFileSync(path.join(dir, "audit.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  return { client, audit };
+  const lines = (file) =>
+    fs.readFileSync(path.join(dir, file), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  return { client, audit: () => lines("audit.log"), requests: () => lines("api.log") };
 }
+
+const confirm = async () => ({ action: "accept", content: { confirm: true } });
 
 const answer = (client, text = "Temos sim, na cor azul.") =>
   client.callTool({ name: "answer_question", arguments: { question_id: 123, text } });
@@ -118,5 +131,67 @@ test("contact info is still blocked after confirmation", async () => {
     content: { confirm: true },
   }));
   assert.match(text(await answer(client, "chama no whatsapp")), /contact info/);
+  await client.close();
+});
+
+// Endpoints below follow developers.mercadolivre.com.br, read 2026-12-11.
+
+test("get_my_items details every listing, 20 ids per /items/bulk call", async () => {
+  const { client, requests } = await start({}, null, true);
+  const r = await client.callTool({ name: "get_my_items", arguments: { limit: 45 } });
+  assert.match(text(r), /MLB45/);
+  const bulk = requests().filter((q) => q.path.startsWith("/items/bulk"));
+  assert.deepEqual(bulk.map((q) => new URL(q.path, "http://x").searchParams.get("ids").split(",").length), [20, 20, 5]);
+  await client.close();
+});
+
+test("messages: read by pack id without marking read, reply through the messaging agent", async () => {
+  const { client, requests } = await start({ ML_READ_ONLY: "false" }, confirm, true);
+  const read = await client.callTool({ name: "get_order_messages", arguments: { order_id: 555 } });
+  assert.match(text(read), /2026-12-01T10:00:00Z/);
+  const sent = await client.callTool({ name: "send_message", arguments: { order_id: 555, text: "Seu pedido saiu hoje." } });
+  assert.ok(!sent.isError, text(sent));
+  const log = requests();
+  const reads = log.filter((q) => q.method === "GET" && q.path.startsWith("/messages/"));
+  assert.ok(reads.length === 2 && reads.every((q) => q.path.startsWith("/messages/packs/2000000000000777/sellers/999?") && q.path.includes("mark_as_read=false")));
+  const posts = log.filter((q) => q.method === "POST");
+  assert.deepEqual(posts, [{
+    method: "POST",
+    path: "/messages/packs/2000000000000777/sellers/999/conversations/resale-seller?tag=post_sale",
+    body: { from: { user_id: 999 }, to: { user_id: 3037675074 }, text: "Seu pedido saiu hoje." },
+  }]);
+  await client.close();
+});
+
+test("messages: outside MLB/MLC a plain conversation goes to the buyer; no pack falls back to the order id", async () => {
+  const { client, requests } = await start({ ML_READ_ONLY: "false", ML_SITE_ID: "MLA" }, confirm, true);
+  await client.callTool({ name: "send_message", arguments: { order_id: 556, text: "Obrigado!" } });
+  const [post] = requests().filter((q) => q.method === "POST");
+  assert.equal(post.path, "/messages/packs/556/sellers/999?tag=post_sale");
+  assert.deepEqual(post.body.to, { user_id: 43 });
+  await client.close();
+});
+
+test("question blacklist: block and unblock change the seller's own list", async () => {
+  const { client, requests } = await start({ ML_READ_ONLY: "false" }, confirm, true);
+  await client.callTool({ name: "manage_question_blacklist", arguments: { action: "block", user_id: 42 } });
+  await client.callTool({ name: "manage_question_blacklist", arguments: { action: "unblock", user_id: 42 } });
+  const writes = requests().filter((q) => q.method !== "GET").map((q) => [q.method, q.path, q.body]);
+  assert.deepEqual(writes, [
+    ["POST", "/users/999/questions_blacklist", { user_id: 42 }],
+    ["DELETE", "/users/999/questions_blacklist/42", undefined],
+  ]);
+  await client.close();
+});
+
+test("a local picture goes to /pictures/items/upload; upload_video is gone", async () => {
+  const img = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "mcp-meli-img-")), "foto.jpg");
+  fs.writeFileSync(img, "not really a jpeg");
+  const { client, requests } = await start({ ML_READ_ONLY: "false" }, confirm, true);
+  const r = await client.callTool({ name: "upload_picture", arguments: { file_path: img } });
+  assert.match(text(r), /pic1/);
+  assert.deepEqual(requests().filter((q) => q.method === "POST").map((q) => [q.path, q.body]), [["/pictures/items/upload", "multipart"]]);
+  const { tools } = await client.listTools();
+  assert.equal(tools.some((t) => t.name === "upload_video"), false);
   await client.close();
 });
