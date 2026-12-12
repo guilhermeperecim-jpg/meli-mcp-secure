@@ -53,9 +53,11 @@ git clone https://github.com/guilhermeperecim-jpg/meli-mcp-secure.git
 cd meli-mcp-secure
 npm ci --ignore-scripts
 npm test                 # compila e roda os testes das defesas
-cp .env.example .env     # preencha ML_CLIENT_ID e ML_CLIENT_SECRET
+cp .env.example .env     # preencha ML_CLIENT_ID, ML_CLIENT_SECRET e ML_REDIRECT_URI
 npm run auth             # abre o navegador para você autorizar a conta
 ```
+
+O DevCenter não aceita `localhost` como endereço de retorno, então o login tem um passo manual: veja [O DevCenter recusa `localhost`](#solução-de-problemas).
 
 No cliente MCP (Claude Code, Claude Desktop, Cursor):
 
@@ -226,7 +228,7 @@ Se o Mercado Livre rejeitar a criação com erro de validação, o corpo complet
 |---|---|---|
 | `ML_CLIENT_ID`, `ML_CLIENT_SECRET` | (obrigatórias) | Credenciais do aplicativo no DevCenter |
 | `ML_SITE_ID` | `MLB` | Site do Mercado Livre (MLB = Brasil) |
-| `ML_REDIRECT_URI` | `http://localhost:3333/callback` | Precisa ser idêntica à cadastrada no aplicativo |
+| `ML_REDIRECT_URI` | `http://localhost:3333/callback` | Precisa ser idêntica à cadastrada no aplicativo. O DevCenter recusa `localhost`: use um endereço `https` seu (veja [Solução de problemas](#solução-de-problemas)) |
 | `ML_TOKENS_FILE` | `~/.mcp-mercadolivre/tokens.json` | Tokens. `audit.log` e `labels/` ficam na mesma pasta |
 | `ML_READ_ONLY` | `true` | `false` libera as ferramentas de escrita |
 | `ML_TOOL_PROFILE` | `all` | `all`, `leitura`, `vendas` ou `publicacao` (veja abaixo) |
@@ -283,13 +285,16 @@ Os tokens ficam no volume `mcp-mercadolivre_meli-data` (`/app/data` dentro do co
 
 ## Solução de problemas
 
-- **O DevCenter recusa `http://localhost:3333/callback`.** Ele exige HTTPS:
-  1. Cadastre `https://localhost:3333/callback` no aplicativo.
-  2. Ponha o mesmo valor em `ML_REDIRECT_URI`.
-  3. Depois de autorizar, troque `https` por `http` na barra de endereço do navegador. O servidor local de login é HTTP; o valor cadastrado continua batendo.
+- **O DevCenter recusa `localhost`.** Ele exige `https` e não aceita `localhost`, nem com `https`. Cadastre um endereço `https` que seja seu, como `https://SEU-USUARIO.github.io/callback`. Todo usuário do GitHub tem esse domínio, mesmo sem site publicado.
+  1. Ponha o mesmo endereço em `ML_REDIRECT_URI`.
+  2. Rode `npm run auth` e autorize. O navegador cai numa página de erro do seu endereço (um 404, no caso do GitHub), com `?code=...&state=...` na barra.
+  3. Troque só o começo, `https://SEU-USUARIO.github.io`, por `http://localhost:3333`, mantendo o resto, e aperte Enter. O login que está rodando no seu computador recebe o código e salva os tokens. Faça isso logo: o código expira em poucos minutos.
+
+  Evite endereços de terceiros, como o `localhost.com` dos exemplos da documentação do Mercado Livre: o código de autorização passaria pelo servidor deles. Sem o Client Secret ele não serve para nada, mas não há motivo para expô-lo.
+- **O login pede para autorizar de novo a cada 6 horas.** Falta marcar o fluxo **Refresh Token** no aplicativo. Marque e refaça o `npm run auth`.
 - **"Redirect URI mismatch".** `ML_REDIRECT_URI` precisa ser idêntica à cadastrada, incluindo a porta e o caminho.
 - **Toda escrita volta com "needs an MCP client that can show a confirmation dialog".** O seu cliente não tem suporte a elicitation. Veja [A janela de confirmação e o seu cliente MCP](#a-janela-de-confirmação-e-o-seu-cliente-mcp).
-- **403 `PA_UNAUTHORIZED_RESULT_FROM_POLICIES`.** Falta uma permissão funcional no aplicativo, como "Vendas e envios" ou "Comunicação pré e pós-venda". Ative-a no DevCenter e refaça o `npm run auth`.
+- **403 `PA_UNAUTHORIZED_RESULT_FROM_POLICIES`.** Falta uma permissão funcional no aplicativo, como "Vendas e envios" ou "Comunicação pré e pós-venda". Ative-a no DevCenter e refaça o `npm run auth`. Se o erro vier só nas alterações, a área está em "Somente leitura": troque para "Leitura e escrita".
 - **`No tokens stored`.** Rode `npm run auth` (ou o serviço `auth` do compose).
 - **401 persistente.** O refresh token expira depois de meses sem uso e é rotacionado a cada renovação. Refaça a autenticação.
 - **Erros de validação no `create_item`.** O corpo do erro do Mercado Livre é devolvido por inteiro. Normalmente faltam atributos obrigatórios: veja-os com `get_category_attributes`.

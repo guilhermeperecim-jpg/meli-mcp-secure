@@ -41,14 +41,24 @@ cd meli-mcp-secure
 3. Clique em **Criar nova aplicação** ("Create new application") e preencha:
    - **Nome**: algo como `meu-mcp` (só você verá).
    - **Tipo de solução**: pode escolher a opção genérica/outros.
-   - **Redirect URI**: `http://localhost:3333/callback`, **exatamente assim**, com a porta e o caminho.
-     > Se o formulário exigir HTTPS, cadastre `https://localhost:3333/callback` e coloque o mesmo valor em `ML_REDIRECT_URI` no `.env`. Depois de autorizar, troque `https` por `http` na barra de endereço do navegador (veja Solução de problemas no [README](../README.md#solução-de-problemas)).
-   - **Permissões funcionais**: ative as áreas que o agente vai usar, como "Vendas e envios", "Comunicação pré e pós-venda", "Publicação e sincronização" e "Métricas do negócio". Se o agente só vai ler, escolha "Somente leitura": assim o próprio Mercado Livre recusa qualquer alteração.
-   - **Scopes** (permissões): marque **`read`**, **`write`** e **`offline_access`**.
-     - `read`: ler anúncios, pedidos, perguntas...
-     - `write`: criar/editar anúncios, responder perguntas...
-     - `offline_access`: permite renovar o token automaticamente (sem isso você teria que autenticar de novo a cada 6 horas!).
-4. Salve e anote o **Client ID** (também chamado de *App ID*) e o **Client Secret** (*Secret Key*) — ficam visíveis na tela de detalhes do aplicativo. O Client Secret é uma senha: não compartilhe nem suba no git.
+   - **URIs de redirect**: o formulário exige `https` e recusa `localhost`. Cadastre um endereço `https` que seja seu, como `https://SEU-USUARIO.github.io/callback` (todo usuário do GitHub tem esse domínio, mesmo sem site publicado), e clique em **Adicionar URI de redirect**. Esse endereço vai no `.env` (passo 3) e faz o login ter um passo manual (passo 5).
+   - **Fluxos OAuth**: marque **Authorization Code** e **Refresh Token**. Sem Refresh Token, o acesso expira em 6 horas e você teria que autorizar de novo. Desmarque **Client Credentials**, que o projeto não usa.
+   - **PKCE necessário**: deixe desmarcado. O login do projeto não usa PKCE, e com ele marcado o login falha.
+   - **Negócios**: só **Mercado Livre**. VIS é para classificados de veículos, imóveis e serviços.
+   - **Permissões funcionais**: comece com **Somente leitura**. Assim, o próprio Mercado Livre recusa qualquer alteração, mesmo que algo dê errado.
+
+     | Permissão | Para quê, no MCP |
+     |---|---|
+     | Publicação e sincronização | Anúncios, categorias, catálogo |
+     | Comunicação pré e pós-venda | Perguntas, mensagens, reclamações, devoluções |
+     | Vendas e envios | Pedidos, envios, etiquetas |
+     | Métricas do negócio | Visitas, tendências, reputação |
+     | Promoções, cupons e descontos | Promoções |
+     | Publicidade | Mercado Ads (só se você usa) |
+
+     Deixe **Faturamento** desligado: o MCP não usa, e ela dá acesso a notas fiscais, saldo e relatórios financeiros. Para liberar alterações depois, troque só a área necessária para **Leitura e escrita**. Para responder perguntas, por exemplo, basta "Comunicação pré e pós-venda".
+   - **URL de retornos de chamada de notificação**: deixe em branco, sem nenhum tópico marcado. O MCP consulta a API quando o agente pede e não recebe avisos.
+4. Salve. O aplicativo pode ficar **em revisão** por algumas horas ou dias. Quando for aprovado, anote o **Client ID** (também chamado de *App ID*) e o **Client Secret** (*Secret Key*), que ficam na tela de detalhes do aplicativo. O Client Secret é uma senha: não compartilhe nem suba no git.
 
 ## Passo 3 — Configurar o arquivo .env
 
@@ -62,7 +72,7 @@ Abra o `.env` num editor e preencha:
 ML_CLIENT_ID=1234567890123456        # seu Client ID (App ID)
 ML_CLIENT_SECRET=aBcDeFgHiJkLmNoPqR  # seu Client Secret
 ML_SITE_ID=MLB                       # site: MLB = Brasil (não mude se vende no BR)
-ML_REDIRECT_URI=http://localhost:3333/callback
+ML_REDIRECT_URI=https://SEU-USUARIO.github.io/callback   # o mesmo endereço cadastrado no aplicativo
 ```
 
 ## Passo 4 — Instalar dependências e compilar
@@ -84,10 +94,14 @@ O que vai acontecer:
 
 1. O terminal mostra uma URL longa de autorização e o navegador abre sozinho nela.
 2. Faça login no Mercado Livre (se ainda não estiver logado) e clique em **Autorizar**.
-3. O navegador é redirecionado para `localhost:3333` e mostra **"Autenticacao concluida!"** — pode fechar a aba.
-4. No terminal aparece `Tokens saved to .../tokens.json`.
+3. O navegador vai para o endereço cadastrado e mostra uma página de erro (um 404, no caso do GitHub). É esperado. A barra de endereço fica assim:
+   `https://SEU-USUARIO.github.io/callback?code=TG-...&state=...`
+4. Troque só o começo, `https://SEU-USUARIO.github.io`, por `http://localhost:3333`, mantendo o resto, e aperte Enter:
+   `http://localhost:3333/callback?code=TG-...&state=...`
+   Faça isso logo, porque o código expira em poucos minutos.
+5. Aparece **"Autenticacao concluida!"**, e pode fechar a aba. No terminal aparece `Tokens saved to .../tokens.json`.
 
-Pronto! O servidor guarda os tokens em `~/.mcp-mercadolivre/tokens.json` e os renova sozinho (o access token dura 6h; a renovação é automática graças ao scope `offline_access`).
+Pronto! O servidor guarda os tokens em `~/.mcp-mercadolivre/tokens.json` e os renova sozinho. O access token dura 6 horas, e a renovação automática vem do fluxo Refresh Token marcado no aplicativo.
 
 ## Passo 6 — Conectar no seu cliente MCP
 
