@@ -33,6 +33,41 @@ function answer(method, url) {
   // unblock answers 200 with no body, which must count as success
   if (p.startsWith(`/users/${SELLER}/questions_blacklist`)) return method === "DELETE" ? "" : {};
   if (method === "POST" && p === "/pictures/items/upload") return { id: "pic1" };
+  // endpoints as documented by Meli in Dec 2026
+  if (p === "/sites/MLB/domain_discovery/search") {
+    return [{ domain_id: "MLB-MUGS", domain_name: "Canecas", category_id: "MLB1", category_name: "Canecas", attributes: [{ id: "COLOR", value_id: "52028", value_name: "Azul" }] }];
+  }
+  if (p === "/post-purchase/v1/claims/search") {
+    return { paging: { total: 1 }, data: [{ id: 5001, type: "mediations", status: "opened", stage: "claim", resource_id: 555, reason_id: "PDD9549" }] };
+  }
+  if (p === "/post-purchase/v1/claims/5001") return { id: 5001, status: "opened", stage: "claim", players: [], related_entities: ["return"] };
+  if (method === "GET" && p === "/post-purchase/v1/claims/5001/messages") {
+    return [{ sender_role: "complainant", receiver_role: "respondent", message: "Veio quebrada", message_date: "2026-12-02T10:00:00.000-03:00" }];
+  }
+  // the documented answer to send-message is plain text, not JSON
+  if (method === "POST" && p === "/post-purchase/v1/claims/5001/actions/send-message") return "status 201 created";
+  if (p === "/post-purchase/v2/claims/5001/returns") {
+    return {
+      id: 7001, claim_id: 5001, status: "shipped", subtype: "return_total", status_money: "retained",
+      orders: [{ order_id: 555, item_id: "MLB1", return_quantity: 1 }],
+      shipments: [{ shipment_id: 888, status: "shipped", tracking_number: "BR123", type: "return", destination: { name: "seller_address", shipping_address: { street_name: "Rua X" } } }],
+    };
+  }
+  if (p === `/seller-promotions/users/${SELLER}`) {
+    return { results: [{ id: "P-MLB1", type: "DEAL", status: "candidate", name: "Natal" }, { id: "P-MLB2", type: "MARKETPLACE_CAMPAIGN", status: "started", name: "Cofinanciada" }] };
+  }
+  if (p === "/seller-promotions/promotions/P-MLB1/items") {
+    return { results: [{ id: "MLB1", status: "started", price: 45, original_price: 50 }], paging: { searchAfter: "next1" } };
+  }
+  if (method === "GET" && p === "/items/MLB1") return { id: "MLB1", price: 50 };
+  if (method === "POST" && p === "/seller-promotions/items/MLB1") return { price: 45, original_price: 50 };
+  if (p === "/advertising/advertisers") return { advertisers: [{ advertiser_id: 321, site_id: "MLA" }, { advertiser_id: 123, site_id: "MLB" }] };
+  if (p === "/advertising/MLB/advertisers/123/product_ads/campaigns/search") {
+    return { paging: { total: 1 }, results: [{ id: 111, name: "Canecas", status: "active", budget: 28, currency_id: "BRL", strategy: "PROFITABILITY", acos_target: 9 }] };
+  }
+  if (p === "/advertising/MLB/product_ads/campaigns/111") {
+    return { id: 111, name: "Canecas", metrics: { prints: 1000, clicks: 10, ctr: 1, cost: 5, cpc: 0.5, acos: 10, roas: 10, units_quantity: 2, total_amount: 50 } };
+  }
   return null;
 }
 
@@ -40,9 +75,10 @@ globalThis.fetch = async (input, init = {}) => {
   const url = new URL(input);
   const method = init.method ?? "GET";
   const body = init.body instanceof FormData ? "multipart" : init.body && JSON.parse(init.body);
-  fs.appendFileSync(process.env.FAKE_API_LOG, JSON.stringify({ method, path: url.pathname + url.search, body }) + "\n");
+  const version = init.headers?.["Api-Version"];
+  fs.appendFileSync(process.env.FAKE_API_LOG, JSON.stringify({ method, path: url.pathname + url.search, body, version }) + "\n");
   const data = answer(method, url);
-  return new Response(data === "" ? "" : JSON.stringify(data ?? { message: "not found in fake API" }), {
+  return new Response(typeof data === "string" ? data : JSON.stringify(data ?? { message: "not found in fake API" }), {
     status: data === null ? 404 : 200,
     headers: { "content-type": "application/json" },
   });

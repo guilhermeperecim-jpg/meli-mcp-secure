@@ -251,3 +251,55 @@ test("a local picture goes to /pictures/items/upload; upload_video is gone", asy
   assert.equal(tools.some((t) => t.name === "upload_video"), false);
   await client.close();
 });
+
+test("category, claims, returns, promotions and ads use Meli's current endpoints", async () => {
+  const { client, requests } = await start({ ML_READ_ONLY: "false" }, confirm, true);
+  const call = async (name, args) => {
+    const r = await client.callTool({ name, arguments: args });
+    assert.ok(!r.isError, `${name}: ${text(r)}`);
+    return text(r);
+  };
+  assert.match(await call("predict_category", { title: "Caneca azul" }), /"id": "MLB1"[\s\S]*"value_name": "Azul"/);
+  assert.match(await call("get_claims", { status: "opened", date_from: "2026-12-01T00:00:00.000-03:00" }), /"id": 5001/);
+  assert.match(await call("get_claim_detail", { claim_id: 5001 }), /"related_entities": \[\s*"return"[\s\S]*"to": "respondent"/);
+  // the answer is plain text: a sent message must not be reported as a failure
+  assert.match(await call("send_claim_message", { claim_id: 5001, text: "Já enviamos a troca." }), /"sent": true/);
+  const ret = await call("get_returns", { claim_id: 5001 });
+  assert.match(ret, /"tracking_number": "BR123"/);
+  assert.doesNotMatch(ret, /Rua X/, "the return address is not passed on");
+  const promos = await call("get_promotions", { status: "candidate" });
+  assert.match(promos, /P-MLB1/);
+  assert.doesNotMatch(promos, /P-MLB2/);
+  assert.match(await call("get_promotion_items", { promotion_id: "P-MLB1", promotion_type: "DEAL" }), /"search_after": "next1"/);
+  assert.match(
+    await call("add_item_to_promotion", { item_id: "MLB1", promotion_id: "P-MLB1", promotion_type: "DEAL", deal_price: 45 }),
+    /"original_price": 50/
+  );
+  assert.match(await call("get_ads_campaigns", { status: "active" }), /"acos_target": 9/);
+  assert.match(await call("get_ads_campaign_metrics", { campaign_id: 111, date_from: "2026-12-01", date_to: "2026-12-10" }), /"impressions": 1000/);
+
+  const log = requests();
+  const calls = log.map((q) => `${q.method} ${decodeURIComponent(q.path.replace(/\+/g, " "))}${q.version ? ` (Api-Version ${q.version})` : ""}`);
+  for (const expected of [
+    "GET /sites/MLB/domain_discovery/search?q=Caneca azul&limit=3",
+    "GET /post-purchase/v1/claims/search?players.user_id=999&players.role=respondent&status=opened&range=date_created:after:2026-12-01T00:00:00.000-03:00&limit=10",
+    "GET /post-purchase/v1/claims/5001",
+    "GET /post-purchase/v1/claims/5001/messages",
+    "POST /post-purchase/v1/claims/5001/actions/send-message",
+    "GET /post-purchase/v2/claims/5001/returns",
+    "GET /seller-promotions/users/999?app_version=v2",
+    "GET /seller-promotions/promotions/P-MLB1/items?promotion_type=DEAL&limit=20&app_version=v2",
+    "POST /seller-promotions/items/MLB1?app_version=v2",
+    "GET /advertising/advertisers?product_id=PADS (Api-Version 1)",
+    "GET /advertising/MLB/advertisers/123/product_ads/campaigns/search?filters[status]=active&limit=20 (Api-Version 2)",
+    "GET /advertising/MLB/product_ads/campaigns/111?date_from=2026-12-01&date_to=2026-12-10&metrics=prints,clicks,ctr,cost,cpc,acos,roas,units_quantity,total_amount (Api-Version 2)",
+  ]) {
+    assert.ok(calls.includes(expected), `missing: ${expected}\ngot:\n${calls.join("\n")}`);
+  }
+  const posts = log.filter((q) => q.method === "POST").map((q) => q.body);
+  assert.deepEqual(posts, [
+    { receiver_role: "complainant", message: "Já enviamos a troca.", attachments: [] },
+    { promotion_id: "P-MLB1", promotion_type: "DEAL", deal_price: 45 },
+  ]);
+  await client.close();
+});

@@ -85,8 +85,8 @@ Prevê a categoria ideal para um título de produto. Chame ANTES de `create_item
 |---|---|---|---|---|
 | `title` | string | sim | — | Título do produto a classificar |
 
-- **Endpoint:** `GET /sites/{site}/category_predictor/predict?title=...`
-- **Retorno:** lista de previsões com id, nome, caminho completo (`path_from_root`) e probabilidade.
+- **Endpoint:** `GET /sites/{site}/domain_discovery/search?q=...&limit=3`
+- **Retorno:** até 3 previsões, a mais provável primeiro, com id e nome da categoria, o domínio e os atributos que o Mercado Livre leu no título (ex. `BRAND`, `COLOR`), úteis para começar os `attributes` de `create_item`.
 
 ### get_category_attributes — leitura
 
@@ -276,13 +276,13 @@ Busca reclamações (claims) abertas contra o vendedor.
 | Parâmetro | Tipo | Obrigatório | Padrão | Descrição |
 |---|---|---|---|---|
 | `status` | string | não | todos | Filtro, ex. `opened`, `closed` |
-| `date_from` | string | não | — | Criadas a partir de (ISO 8601; vira `date_created.from`) |
-| `date_to` | string | não | — | Criadas até (ISO 8601; vira `date_created.to`) |
+| `date_from` | string | não | — | Criadas depois de (ISO 8601 com milissegundos, ex. `2026-01-01T00:00:00.000-03:00`) |
+| `date_to` | string | não | — | Criadas antes de (mesmo formato) |
 | `limit` | int | não | 10 | Máx. de reclamações (1–50) |
 | `offset` | int | não | — | Deslocamento de paginação |
 
-- **Endpoint:** `GET /post-purchase/claims/search?seller_id={me}`
-- **Notas:** reclamações abertas têm prazo de resposta e prejudicam a reputação. Retorna id, tipo, status, estágio, `resource_id` (pedido), motivo e data.
+- **Endpoint:** `GET /post-purchase/v1/claims/search?players.user_id={me}&players.role=respondent` (datas vão em `range=date_created:after:...,before:...`)
+- **Notas:** reclamações abertas têm prazo de resposta e prejudicam a reputação. Retorna id, tipo (ex. `mediations`, `returns`), status, estágio (`claim`, ou `dispute` quando o Mercado Livre media), `resource_id` (pedido), motivo e data.
 
 ### get_claim_detail — leitura
 
@@ -292,33 +292,32 @@ Detalhes completos de uma reclamação, incluindo as mensagens do thread.
 |---|---|---|---|---|
 | `claim_id` | number | sim | — | ID da reclamação (de `get_claims`) |
 
-- **Endpoints:** `GET /post-purchase/claims/{claim_id}` + `GET /post-purchase/claims/{claim_id}/messages`
-- **Notas:** se o endpoint de mensagens falhar, as mensagens são simplesmente omitidas — o restante do detalhe ainda é retornado. Retorna tipo, status, estágio, motivo, partes (complainant = comprador, respondent = vendedor), resolução e datas.
+- **Endpoints:** `GET /post-purchase/v1/claims/{claim_id}` + `GET /post-purchase/v1/claims/{claim_id}/messages`
+- **Notas:** se o endpoint de mensagens falhar, as mensagens são simplesmente omitidas — o restante do detalhe ainda é retornado. Retorna tipo, status, estágio, motivo, partes (complainant = comprador, respondent = vendedor), resolução, `related_entities` (contém `return` quando há devolução: veja `get_returns`) e datas. Cada mensagem traz quem enviou (`from`), para quem (`to`), o texto e a data.
 
 ### send_claim_message — escrita
 
-Envia mensagem dentro do thread de uma reclamação, como vendedor (`sender_role: "respondent"`).
+Envia mensagem dentro do thread de uma reclamação, como vendedor.
 
 | Parâmetro | Tipo | Obrigatório | Padrão | Descrição |
 |---|---|---|---|---|
 | `claim_id` | number | sim | — | ID da reclamação |
 | `text` | string | sim | — | Texto da mensagem |
+| `receiver_role` | string | não | `complainant` | `complainant` (o comprador) ou `mediator` (o mediador, quando a reclamação está no estágio `dispute`) |
 
-- **Endpoint:** `POST /post-purchase/claims/{claim_id}/messages`
+- **Endpoint:** `POST /post-purchase/v1/claims/{claim_id}/actions/send-message`
 - **Notas:** visível ao comprador E à mediação do Mercado Livre — vira parte do registro da reclamação. Valem as regras de moderação (sem contatos/links), e a **guarda de conteúdo** bloqueia e-mails, telefones e links antes de chamar a API.
 
 ### get_returns — leitura
 
-Lista devoluções de produtos, geralmente ligadas a uma reclamação.
+A devolução ligada a uma reclamação: o que o comprador está mandando de volta.
 
 | Parâmetro | Tipo | Obrigatório | Padrão | Descrição |
 |---|---|---|---|---|
-| `status` | string | não | todos | Filtro, ex. `opened`, `closed` |
-| `limit` | int | não | 10 | Máx. de devoluções (1–50) |
-| `offset` | int | não | — | Deslocamento de paginação |
+| `claim_id` | number | sim | — | ID da reclamação (de `get_claims`) |
 
-- **Endpoint:** `GET /post-purchase/returns/search?seller_id={me}`
-- **Notas:** use `get_claim_detail` no `claim_id` retornado para o contexto completo. Contas sem devoluções podem receber erro da API — retornado de forma graciosa.
+- **Endpoint:** `GET /post-purchase/v2/claims/{claim_id}/returns`
+- **Notas:** o Mercado Livre não tem busca geral de devoluções. Ache a reclamação com `get_claims`; `get_claim_detail` mostra `related_entities` com `return` quando ela tem devolução. Retorna id, status, subtipo (total/parcial), o destino do dinheiro (`status_money`, `refund_at`), pedidos e quantidades devolvidas, e os envios da devolução com status e código de rastreio (do destino, só o nome: o endereço completo não é repassado).
 
 ---
 
@@ -458,11 +457,9 @@ Campanhas/promoções oferecidas ao vendedor (candidatas e ativas).
 |---|---|---|---|---|
 | `status` | string | não | todos | ex. `candidate` (pode participar), `started` (em andamento) |
 | `promotion_type` | string | não | todos | ex. `DEAL`, `LIGHTNING` |
-| `limit` | int | não | 10 | Máx. de promoções (1–50) |
-| `offset` | int | não | — | Deslocamento de paginação |
 
-- **Endpoint:** `GET /seller-promotions/promotions?seller_id={me}`
-- **Notas:** pode legitimamente retornar lista vazia quando não há campanhas para a conta.
+- **Endpoint:** `GET /seller-promotions/users/{me}?app_version=v2`
+- **Notas:** pode legitimamente retornar lista vazia quando não há campanhas para a conta. A API não filtra: os filtros são aplicados pelo servidor MCP na lista de convites. Retorna id, tipo (necessário em `get_promotion_items` e `add_item_to_promotion`), status, nome, datas, prazo para aceitar e benefícios (ex. quanto do desconto de uma campanha cofinanciada o Mercado Livre paga).
 
 ### get_promotion_items — leitura
 
@@ -471,24 +468,28 @@ Itens participando de uma promoção, com preço promocional e original.
 | Parâmetro | Tipo | Obrigatório | Padrão | Descrição |
 |---|---|---|---|---|
 | `promotion_id` | string | sim | — | ID da promoção (de `get_promotions`) |
+| `promotion_type` | string | sim | — | Tipo da promoção (de `get_promotions`), ex. `DEAL` |
+| `status` | string | não | todos | `started`, `pending` ou `candidate` |
 | `limit` | int | não | 20 | Máx. de itens (1–50) |
-| `offset` | int | não | — | Deslocamento de paginação |
+| `search_after` | string | não | — | Cursor da próxima página, devolvido pela chamada anterior (expira em 5 minutos) |
 
-- **Endpoint:** `GET /seller-promotions/promotions/{promotion_id}/items?seller_id={me}`
+- **Endpoint:** `GET /seller-promotions/promotions/{promotion_id}/items?promotion_type=...&app_version=v2`
 
 ### add_item_to_promotion — escrita
 
-Inscreve um anúncio em uma campanha com o preço oferecido.
+Inscreve um anúncio em uma campanha.
 
 | Parâmetro | Tipo | Obrigatório | Padrão | Descrição |
 |---|---|---|---|---|
 | `item_id` | string | sim | — | Seu anúncio |
 | `promotion_id` | string | sim | — | ID da promoção |
-| `deal_price` | number | sim | — | Preço promocional (> 0) |
-| `top_deal_price` | number | não | — | Preço ainda menor para exposição extra |
+| `promotion_type` | string | sim | — | Tipo da promoção (de `get_promotions`) |
+| `deal_price` | number | sim | — | Preço promocional, conferido pelo limite de variação de preço |
+| `top_deal_price` | number | não | — | Só `DEAL`: preço para compradores Mercado Pontos nível 3 a 6 |
+| `stock` | int | depende do tipo | — | Só `LIGHTNING`: unidades reservadas para a oferta |
 
-- **Endpoint:** `POST /seller-promotions/items/{item_id}?seller_id={me}`
-- **Notas:** operação real — se aprovado, o item passa a ser vendido pelo preço promocional durante a campanha.
+- **Endpoint:** `POST /seller-promotions/items/{item_id}?app_version=v2`
+- **Notas:** operação real — se aprovado, o item passa a ser vendido pelo preço promocional durante a campanha. Campanhas em que o Mercado Livre define o preço pelos benefícios (`MARKETPLACE_CAMPAIGN`, `SMART`) não são suportadas aqui: esse preço não passaria pelo limite de variação de preço, então o vendedor entra nelas pelo site.
 
 ---
 
@@ -500,12 +501,12 @@ Campanhas de Product Ads do vendedor.
 
 | Parâmetro | Tipo | Obrigatório | Padrão | Descrição |
 |---|---|---|---|---|
-| `status` | string | não | todos | ex. `active`, `paused` |
+| `status` | string | não | todos | `active` ou `paused` |
 | `limit` | int | não | 20 | Máx. de campanhas (1–50) |
 | `offset` | int | não | — | Deslocamento de paginação |
 
-- **Endpoint:** `GET /advertising/product_ads/campaigns?user_id={me}`
-- **Notas:** **requer o escopo de advertising no app e uma conta de Ads ativa** — erros de escopo/permissão são retornados claramente.
+- **Endpoints:** `GET /advertising/advertisers?product_id=PADS` (cabeçalho `Api-Version: 1`) para achar a conta de Ads do site, depois `GET /advertising/{site}/advertisers/{advertiser_id}/product_ads/campaigns/search` (cabeçalho `Api-Version: 2`)
+- **Notas:** **requer o escopo de advertising no app e uma conta de Ads ativa** — sem conta, o erro diz para ativar em Meu perfil > Publicidade. Retorna id, nome, status, orçamento diário e moeda, estratégia (`PROFITABILITY`, `INCREASE` ou `VISIBILITY`) e ACOS alvo.
 
 ### get_ads_campaign_metrics — leitura
 
@@ -517,8 +518,9 @@ Métricas de desempenho de uma campanha em um período (padrão: últimos 30 dia
 | `date_from` | string | não | 30 dias atrás | Início, YYYY-MM-DD |
 | `date_to` | string | não | hoje | Fim, YYYY-MM-DD |
 
-- **Endpoint:** `GET /advertising/product_ads/campaigns/{campaign_id}/metrics`
-- **Retorno:** impressões, cliques, CTR, custo, vendas atribuídas, receita e ACOS (quando presentes).
+- **Endpoint:** `GET /advertising/{site}/product_ads/campaigns/{campaign_id}?date_from=...&date_to=...&metrics=...` (cabeçalho `Api-Version: 2`)
+- **Retorno:** impressões, cliques, CTR, custo, custo por clique, unidades vendidas e receita vindas dos anúncios, ACOS e ROAS.
+- **Notas:** o Mercado Livre guarda no máximo os últimos 90 dias, atualizados por volta das 10h (horário de Brasília).
 
 ---
 

@@ -48,6 +48,7 @@ interface RequestOptions {
   params?: QueryParams;
   body?: unknown;
   formData?: FormData;
+  headers?: Record<string, string>; // e.g. the api-version some Ads endpoints require
 }
 
 async function request<T>(
@@ -62,6 +63,7 @@ async function request<T>(
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
     Accept: "application/json",
+    ...opts.headers,
   };
   let body: BodyInit | undefined;
   if (opts.formData) {
@@ -92,13 +94,21 @@ async function request<T>(
     throw new MeliApiError(res.status, message, details);
   }
 
-  // some writes answer 200 with no body; that is success, not a parse error
+  // a 2xx is a success even when the body is empty or not JSON (some writes
+  // answer "status 201 created"): never report an applied change as an error
   const text = await res.text();
-  return (text ? JSON.parse(text) : undefined) as T;
+  try {
+    return (text ? JSON.parse(text) : undefined) as T;
+  } catch {
+    return text as T;
+  }
 }
 
-export const meliGet = <T>(path: string, params?: QueryParams): Promise<T> =>
-  request<T>("GET", path, { params });
+export const meliGet = <T>(
+  path: string,
+  params?: QueryParams,
+  headers?: Record<string, string>
+): Promise<T> => request<T>("GET", path, { params, headers });
 
 export const meliPost = <T>(
   path: string,

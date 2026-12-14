@@ -31,9 +31,10 @@ Há ainda outras proteções:
 - Uma configuração inválida impede o servidor de subir.
 - O `.env` só é lido da pasta do servidor, nunca da pasta onde o agente está trabalhando.
 - Os tokens ficam em `~/.mcp-mercadolivre/`, com permissão `0600` e gravação atômica.
-- O login OAuth usa `state`.
-- IDs com `..`, `%`, `?` ou `#` são recusados antes de virar URL da API.
-- `upload_picture` só lê arquivos de imagem.
+- O login OAuth usa `state`, escuta só em `127.0.0.1` e aceita um único retorno.
+- Todo ID que entra na URL da API precisa ser um trecho simples (letras, números, `_` e `-`): `MLB1/description` ou `./MLB1` são recusados antes de qualquer chamada.
+- `upload_picture` só lê imagens de verdade (JPEG, PNG ou WebP, conferidas pelo conteúdo e não só pela extensão), de até 10 MB.
+- Chamadas à API e ao login expiram em 30 segundos, em vez de travar o agente.
 - As dependências são fixadas e a CI roda `npm audit`.
 
 O modelo de ameaças completo e o que **não** é coberto estão no [SECURITY.md](SECURITY.md).
@@ -98,7 +99,7 @@ Legenda: 📖 leitura · ✏️ escrita (operação real na conta)
 
 | Ferramenta | Tipo | Descrição |
 |---|---|---|
-| `predict_category` | 📖 | Prevê a categoria ideal a partir do título do produto |
+| `predict_category` | 📖 | Prevê a categoria ideal a partir do título do produto, com os atributos lidos no título |
 | `get_category_attributes` | 📖 | Lista os atributos (e quais são obrigatórios) de uma categoria |
 | `get_listing_types` | 📖 | Lista os tipos de anúncio disponíveis (Clássica, Premium etc.) |
 | `get_listing_prices` | 📖 | Estima as taxas de venda por tipo de anúncio para um dado preço |
@@ -139,8 +140,8 @@ Legenda: 📖 leitura · ✏️ escrita (operação real na conta)
 |---|---|---|
 | `get_claims` | 📖 | Busca reclamações do vendedor (filtros de status e período) |
 | `get_claim_detail` | 📖 | Detalhes de uma reclamação, incluindo as mensagens do thread |
-| `send_claim_message` | ✏️ | Responde dentro do thread de uma reclamação (visível à mediação) |
-| `get_returns` | 📖 | Lista devoluções de produtos, geralmente ligadas a reclamações |
+| `send_claim_message` | ✏️ | Responde dentro do thread de uma reclamação, ao comprador ou ao mediador (visível à mediação) |
+| `get_returns` | 📖 | Devolução ligada a uma reclamação: status, reembolso e rastreio |
 
 ### Reputação & Métricas
 
@@ -185,7 +186,7 @@ Legenda: 📖 leitura · ✏️ escrita (operação real na conta)
 | Ferramenta | Tipo | Descrição |
 |---|---|---|
 | `get_ads_campaigns` | 📖 | Lista campanhas de Product Ads (status, orçamento, estratégia) |
-| `get_ads_campaign_metrics` | 📖 | Métricas de uma campanha (impressões, cliques, CTR, custo, ACOS) |
+| `get_ads_campaign_metrics` | 📖 | Métricas de uma campanha (impressões, cliques, CTR, custo, vendas, ACOS e ROAS) |
 
 ### Fulfillment (Full)
 
@@ -218,7 +219,7 @@ Se o Mercado Livre rejeitar a criação com erro de validação, o corpo complet
 
 1. **`get_questions`** com `status=UNANSWERED` → responde com **`answer_question`** (conversão depende disso).
 2. **`get_orders`** → novos pedidos; **`get_shipment`** + **`get_shipment_label`** para despachar.
-3. **`get_claims`** com `status=opened` → entende com **`get_claim_detail`** e responde com **`send_claim_message`** (prazos contam para a reputação).
+3. **`get_claims`** com `status=opened` → entende com **`get_claim_detail`** e responde com **`send_claim_message`** (prazos contam para a reputação). Se o detalhe mostrar uma devolução, **`get_returns`** traz o status, o reembolso e o rastreio.
 4. **`get_item_visits`** + **`get_my_items`** → detecta anúncios com visitas e sem vendas; ajusta preço com **`get_price_suggestion`** e **`update_item`**.
 5. **`get_seller_reputation`** → acompanha o termômetro e as métricas de claims/atrasos/cancelamentos.
 
@@ -303,7 +304,8 @@ Os tokens ficam no volume `mcp-mercadolivre_meli-data` (`/app/data` dentro do co
 ## Limitações conhecidas
 
 - **Vídeos:** o Mercado Livre desativou vídeos do YouTube nos anúncios em setembro de 2024. Os Clips, que os substituem, não têm envio por API para vendedores locais: envie pelo app ou site do Mercado Livre.
-- **Sem teste em conta real:** mensagens, blacklist de perguntas, `get_my_items` e upload de imagem seguem a documentação oficial (conferida em dezembro de 2026) e são testados contra uma API simulada, não contra uma loja real.
+- **Campanhas em que o Mercado Livre define o preço** (cofinanciadas, como `MARKETPLACE_CAMPAIGN` e `SMART`): `add_item_to_promotion` não entra nelas, porque esse preço não passaria pelo limite de variação de preço. Entre pelo site do Mercado Livre.
+- **Sem teste em conta real:** mensagens, blacklist de perguntas, `get_my_items`, upload de imagem, previsão de categoria, reclamações, devoluções, promoções e Product Ads seguem a documentação oficial (conferida em dezembro de 2026) e são testados contra uma API simulada, não contra uma loja real.
 
 Correções com teste contra uma conta real são bem-vindas.
 
@@ -313,7 +315,7 @@ Correções com teste contra uma conta real são bem-vindas.
 ├── src/
 │   ├── index.ts        # Servidor MCP: as 41 ferramentas, confirmação humana e guarda das respostas
 │   ├── safety.ts       # Configuração fail-closed, perfis, quarentena, filtros, limites, audit log
-│   ├── meli-client.ts  # Cliente HTTP da API (Bearer, retry em 401, guarda de caminho)
+│   ├── meli-client.ts  # Cliente HTTP da API (Bearer, retry em 401, guarda de caminho, tempo limite)
 │   ├── auth.ts         # OAuth 2.0: URL com state, troca e renovação de tokens
 │   ├── auth-cli.ts     # Login local (servidor em :3333 + navegador)
 │   ├── token-store.ts  # tokens.json com 0600 e gravação atômica
