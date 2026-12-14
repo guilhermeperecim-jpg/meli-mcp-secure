@@ -161,15 +161,18 @@ export function toolAllowed(name: string, safety: SafetyConfig): boolean {
     // handler rejects block/unblock — only "list" works.
     return !isWriteTool(name) || name === "manage_question_blacklist";
   }
-  return PROFILES[safety.profile]?.has(name) ?? true;
+  return PROFILES[safety.profile]?.has(name) ?? false;
 }
 
 const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
 const URL_RE =
-  /(https?:\/\/|www\.)\S+|\b[\w-]+\.(com|com\.br|net|org|io|app|br)\b/i;
+  /(https?:\/\/|www\.)\S+|\b[\w-]+\.(com|com\.br|net|org|io|app|br|me|ly|ee)\b/i;
 const PHONE_RE =
-  // 8–13 digit runs = phones with/without DDD or +55; 16-digit order ids pass
-  /\(\d{2}\)\s*9?\s?\d{4}-\d{4}|\b\d{2}\s*9?\s?\d{4}-?\d{4}\b|\b\d{8,13}\b/;
+  // 4+4 digits with any separator (DDD and +55 optional); 8–14 digit runs are
+  // unformatted phones or CNPJ; 16-digit order ids pass
+  /\b9?\d{4}[\s.-]?\d{4}\b|\b\d{8,14}\b/;
+// a CEP is 8 digits too; it is allowed only when labelled as one
+const CEP_RE = /\bcep\s*:?\s*\d{5}-?\d{3}\b/gi;
 // formatted CPF/CNPJ (unformatted ones are caught by PHONE_RE) and off-platform channels
 const ID_OR_CHANNEL_RE =
   /\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}|\b(whats\s?app|wpp|telegram|instagram)\b/i;
@@ -177,14 +180,15 @@ const ID_OR_CHANNEL_RE =
 // Meli moderation forbids contact info in buyer/claim messages; an injected
 // "send the buyer our WhatsApp / this CPF" must not get through either.
 export function containsContactInfo(text: string): boolean {
-  return [EMAIL_RE, URL_RE, PHONE_RE, ID_OR_CHANNEL_RE].some((re) => re.test(text));
+  const t = text.replace(CEP_RE, "");
+  return [EMAIL_RE, URL_RE, PHONE_RE, ID_OR_CHANNEL_RE].some((re) => re.test(t));
 }
 
 // Characters a human cannot see but a model reads: zero-width and bidi
 // controls, soft hyphen, BOM, variation selectors and the Unicode tag block
 // (used for "ASCII smuggling" of hidden instructions).
 const INVISIBLE_RE =
-  /[­᠎​-‏‪-‮⁠-⁤⁦-⁩︀-️﻿]|[\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
+  /[\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF]|[\u{E0000}-\u{E007F}\u{E0100}-\u{E01EF}]/gu;
 
 export function stripInvisible(text: string): string {
   return text.replace(INVISIBLE_RE, "");
@@ -208,9 +212,12 @@ const INJECTION_PATTERNS: RegExp[] = [
 export function looksLikeInjection(text: string): boolean {
   const norm = text
     .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase();
-  return INJECTION_PATTERNS.some((re) => re.test(norm));
+  // also with whitespace collapsed: "ignore all\nprevious  instructions" must match too
+  // (the original keeps line starts for the "system:" pattern)
+  const flat = norm.replace(/\s+/g, " ");
+  return INJECTION_PATTERNS.some((re) => re.test(norm) || re.test(flat));
 }
 
 export const QUARANTINED =

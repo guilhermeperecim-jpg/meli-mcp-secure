@@ -8,7 +8,7 @@
 │  (Claude Desktop,│    stdin/stdout      │  McpServer + StdioServerTransport       │
 │   Kimi Code,     │                      │                                         │
 │   Cursor)        │                      │  ┌───────────────────────────────────┐  │
-└──────────────────┘                      │  │ Camada de ferramentas (42 tools)  │  │
+└──────────────────┘                      │  │ Camada de ferramentas (41 tools)  │  │
                                           │  │ zod schemas → handler → ok/fail   │  │
                                           │  └───────────────┬───────────────────┘  │
                                           │                  ▼                      │
@@ -110,7 +110,7 @@ Detalhes importantes:
 
 | Arquivo | Responsabilidade |
 |---|---|
-| `index.ts` | Ponto de entrada do servidor MCP. Registra as 42 ferramentas (descrições em inglês, schemas zod), implementa `ok`/`fail`/`getMyUserId` e conecta o `StdioServerTransport`. |
+| `index.ts` | Ponto de entrada do servidor MCP. Registra as 41 ferramentas (descrições em inglês, schemas zod), implementa `ok`/`fail`/`getMyUserId` e conecta o `StdioServerTransport`. |
 | `meli-client.ts` | Cliente HTTP de `api.mercadolibre.com`: `meliGet`, `meliPost`, `meliPut`, `meliDelete`, `meliPostForm` (multipart) e `meliGetRaw` (binário). Anexa o Bearer token, faz retry único em 401 após refresh e normaliza erros em `MeliApiError`. |
 | `auth.ts` | OAuth 2.0: monta a URL de autorização, troca `code` por tokens, faz refresh com deduplicação de concorrência e persiste sempre os dois tokens (rotação). |
 | `auth-cli.ts` | CLI standalone (`npm run auth`): sobe servidor HTTP em `localhost:3333`, abre o navegador na URL de autorização, captura o `code` no `/callback`, troca por tokens e encerra. |

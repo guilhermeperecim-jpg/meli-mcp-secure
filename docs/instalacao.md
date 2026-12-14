@@ -78,11 +78,11 @@ ML_REDIRECT_URI=https://SEU-USUARIO.github.io/callback   # o mesmo endereço cad
 ## Passo 4 — Instalar dependências e compilar
 
 ```bash
-npm install
+npm ci --ignore-scripts
 npm run build
 ```
 
-Saída esperada: o `npm install` termina com algo como `added N packages` e o `npm run build` termina **sem mensagens de erro** (o TypeScript é silencioso quando dá tudo certo). Isso gera a pasta `dist/`.
+Saída esperada: o `npm ci` termina com algo como `added N packages` e o `npm run build` termina **sem mensagens de erro** (o TypeScript é silencioso quando dá tudo certo). Isso gera a pasta `dist/`.
 
 ## Passo 5 — Autenticar (conectar sua conta do Meli)
 
@@ -105,7 +105,7 @@ Pronto! O servidor guarda os tokens em `~/.mcp-mercadolivre/tokens.json` e os re
 
 ## Passo 6 — Conectar no seu cliente MCP
 
-Escolha o seu cliente abaixo. Em todos os casos, substitua `/caminho/absoluto/para/mcp_mercadolivre` pelo caminho real da pasta (rode `pwd` dentro dela para descobrir).
+Escolha o seu cliente abaixo. Em todos os casos, substitua `/caminho/absoluto/para/meli-mcp-secure` pelo caminho real da pasta (rode `pwd` dentro dela para descobrir).
 
 ### Claude Desktop
 
@@ -122,16 +122,13 @@ Conteúdo (se o arquivo já existir, adicione só a entrada `"mercadolivre"` den
   "mcpServers": {
     "mercadolivre": {
       "command": "node",
-      "args": ["/caminho/absoluto/para/mcp_mercadolivre/dist/index.js"],
-      "env": {
-        "ML_CLIENT_ID": "seu_client_id",
-        "ML_CLIENT_SECRET": "seu_client_secret",
-        "ML_SITE_ID": "MLB"
-      }
+      "args": ["/caminho/absoluto/para/meli-mcp-secure/dist/index.js"]
     }
   }
 }
 ```
+
+As credenciais ficam só no `.env` do Passo 3, nunca no JSON do cliente: esse arquivo costuma ser lido por outros programas e às vezes vai parar em backups ou no git.
 
 Feche e reabra o Claude Desktop completamente. As ferramentas aparecem pelo ícone de ferramentas na conversa.
 
@@ -165,7 +162,7 @@ docker compose --profile auth run --rm --service-ports auth   # autenticação (
 docker compose run --rm mcp-mercadolivre                      # teste manual do servidor
 ```
 
-E no cliente MCP, use a variante Docker do JSON (veja [Execução via Docker no README](../README.md#execução-via-docker)). Os tokens ficam no volume `meli-data`, compartilhado entre a autenticação e o servidor.
+E no cliente MCP, use a variante Docker do JSON (veja [Uso com Docker Compose no README](../README.md#uso-com-docker-compose)). Os tokens ficam no volume `meli-data`, compartilhado entre a autenticação e o servidor.
 
 ---
 
@@ -184,4 +181,4 @@ Abra uma conversa nova no seu cliente e experimente pedir:
 
 ## Problemas?
 
-Consulte a seção [Solução de problemas do README](../README.md#solução-de-problemas) — cobre redirect URI rejeitada, tokens expirados, erros 401, erros de escopo (Ads/Full/Shops) e erros de validação na criação de anúncios. Veja também a seção [Segurança](../README.md#segurança) para o modo somente leitura e os perfis de ferramentas — úteis enquanto você ganha confiança com a ferramenta.
+Consulte a seção [Solução de problemas do README](../README.md#solução-de-problemas) — cobre redirect URI rejeitada, tokens expirados, erros 401, erros de escopo (Ads/Full/Shops) e erros de validação na criação de anúncios. Veja também a seção [Configuração](../README.md#configuração) para o modo somente leitura e os perfis de ferramentas — úteis enquanto você ganha confiança com a ferramenta.

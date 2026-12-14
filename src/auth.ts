@@ -1,7 +1,16 @@
 import { config } from "./config.js";
 import { loadTokens, saveTokens, type StoredTokens } from "./token-store.js";
 
-const AUTH_URL = "https://auth.mercadolivre.com.br/authorization";
+// Login happens on the seller's own country site (the docs of each country show its domain).
+const AUTH_DOMAINS: Record<string, string> = {
+  MLB: "auth.mercadolivre.com.br",
+  MLA: "auth.mercadolibre.com.ar",
+  MLM: "auth.mercadolibre.com.mx",
+  MLC: "auth.mercadolibre.cl",
+  MCO: "auth.mercadolibre.com.co",
+  MLU: "auth.mercadolibre.com.uy",
+  MPE: "auth.mercadolibre.com.pe",
+};
 const TOKEN_URL = "https://api.mercadolibre.com/oauth/token";
 const REFRESH_MARGIN_MS = 5 * 60 * 1000;
 
@@ -12,7 +21,8 @@ export function buildAuthUrl(state: string): string {
     redirect_uri: config.redirectUri,
     state,
   });
-  return `${AUTH_URL}?${params.toString()}`;
+  const domain = AUTH_DOMAINS[config.siteId] ?? AUTH_DOMAINS.MLB;
+  return `https://${domain}/authorization?${params.toString()}`;
 }
 
 interface TokenResponse {
@@ -31,6 +41,7 @@ async function requestToken(
       Accept: "application/json",
     },
     body: new URLSearchParams(body),
+    signal: AbortSignal.timeout(30_000),
   });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
@@ -40,7 +51,17 @@ async function requestToken(
       }`
     );
   }
-  const tr = data as unknown as TokenResponse;
+  const tr = data as Partial<TokenResponse>;
+  if (
+    typeof tr.access_token !== "string" ||
+    typeof tr.refresh_token !== "string" ||
+    !(typeof tr.expires_in === "number" && tr.expires_in > 0)
+  ) {
+    // most often the app was created without the Refresh Token flow
+    throw new Error(
+      "Mercado Livre did not return access_token, refresh_token and expires_in. In your app at developers.mercadolivre.com.br, enable the Refresh Token flow, then run npm run auth again."
+    );
+  }
   const tokens: StoredTokens = {
     access_token: tr.access_token,
     refresh_token: tr.refresh_token,

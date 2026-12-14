@@ -9,6 +9,10 @@ import { loadTokens } from "./token-store.js";
 const callbackUrl = new URL(config.redirectUri);
 const PORT = Number(callbackUrl.port) || 3333;
 const CALLBACK_PATH = callbackUrl.pathname || "/callback";
+// only this computer can reach the callback; docker-compose sets 0.0.0.0 inside
+// the container and publishes the port on the host's 127.0.0.1 only
+const HOST = process.env.ML_AUTH_HOST || "127.0.0.1";
+const LOCAL_CALLBACK = `http://localhost:${PORT}${CALLBACK_PATH}`;
 
 if (!config.clientId || !config.clientSecret) {
   console.error(
@@ -20,6 +24,7 @@ if (!config.clientId || !config.clientSecret) {
 // CSRF guard: only a callback carrying this value came from our own login
 const state = randomUUID();
 const authUrl = buildAuthUrl(state);
+let handled = false; // the code is single-use: a second callback must not race the first
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url ?? "/", `http://localhost:${PORT}`);
@@ -39,6 +44,12 @@ const server = http.createServer((req, res) => {
     res.end("Missing 'code' query parameter.");
     return;
   }
+  if (handled) {
+    res.writeHead(409, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("This login was already handled; check the terminal.");
+    return;
+  }
+  handled = true;
   exchangeCodeForTokens(code)
     .then(() => {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
@@ -61,12 +72,17 @@ function shutdown(code: number): void {
   setTimeout(() => process.exit(code), 1000).unref();
 }
 
-server.listen(PORT, () => {
+server.listen(PORT, HOST, () => {
   const existing = loadTokens();
   if (existing) {
     console.log("Existing tokens found — they will be replaced.");
   }
-  console.log(`\nListening for the OAuth callback on ${config.redirectUri}`);
+  console.log(`\nListening for the OAuth callback on ${LOCAL_CALLBACK}`);
+  if (callbackUrl.origin !== new URL(LOCAL_CALLBACK).origin) {
+    console.log(
+      `After you authorize, the browser opens ${config.redirectUri}?code=...\nReplace ${callbackUrl.origin} with http://localhost:${PORT} in the address bar and press Enter.`
+    );
+  }
   console.log(`\nOpen this URL in your browser to authorize:\n\n${authUrl}\n`);
 
   const opener =

@@ -30,6 +30,8 @@ function loadDotEnv(): void {
       (value.startsWith("'") && value.endsWith("'"))
     ) {
       value = value.slice(1, -1);
+    } else {
+      value = value.replace(/\s+#.*$/, ""); // inline comment, as in KEY=value # note
     }
     if (!(key in process.env)) process.env[key] = value;
   }
@@ -40,14 +42,14 @@ loadDotEnv();
 // Tokens live in a fixed per-user folder, never in the cwd: MCP clients start
 // the server from arbitrary (often git-tracked) project folders.
 const tokensFile =
-  process.env.ML_TOKENS_FILE ??
+  process.env.ML_TOKENS_FILE ||
   path.join(os.homedir(), ".mcp-mercadolivre", "tokens.json");
 
 export const config = {
   clientId: process.env.ML_CLIENT_ID ?? "",
   clientSecret: process.env.ML_CLIENT_SECRET ?? "",
-  siteId: process.env.ML_SITE_ID ?? "MLB",
-  redirectUri: process.env.ML_REDIRECT_URI ?? "http://localhost:3333/callback",
+  siteId: process.env.ML_SITE_ID || "MLB",
+  redirectUri: process.env.ML_REDIRECT_URI || "http://localhost:3333/callback",
   tokensFile,
   // audit.log and labels/ sit next to the tokens (the package dir is the npx cache)
   dataDir: path.dirname(tokensFile),

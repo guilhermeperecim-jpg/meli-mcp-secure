@@ -19,10 +19,12 @@ services:
     env_file: .env
     environment:
       ML_TOKENS_FILE: /app/data/tokens.json
+      # listen on every interface inside the container; the port below is published on this computer only
+      ML_AUTH_HOST: 0.0.0.0
     volumes:
       - meli-data:/app/data
     ports:
-      - "3333:3333"
+      - "127.0.0.1:3333:3333"
     stdin_open: true
     tty: true
     command: ["node", "dist/auth-cli.js"]

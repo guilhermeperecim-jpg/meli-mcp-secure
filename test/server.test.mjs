@@ -1,7 +1,7 @@
 // End-to-end: starts the real server over stdio with a throwaway tokens dir,
 // so no real account is ever touched (no tokens = every API call fails early;
 // with `api`, fetch is replaced by the fake API in fake-api.mjs).
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -10,6 +10,11 @@ import { pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport, getDefaultEnvironment } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+
+// a failed assertion skips the test's own close(); without this the server
+// child keeps the test process (and CI) running forever
+const clients = [];
+after(() => Promise.all(clients.map((c) => c.close())));
 
 async function start(env, elicit, api = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mcp-meli-test-"));
@@ -22,6 +27,7 @@ async function start(env, elicit, api = false) {
     elicit ? { capabilities: { elicitation: {} } } : {}
   );
   if (elicit) client.setRequestHandler(ElicitRequestSchema, elicit);
+  clients.push(client);
   await client.connect(
     new StdioClientTransport({
       command: process.execPath,
@@ -113,6 +119,19 @@ test("human confirms: the call goes through, then the session budget stops it", 
   await client.close();
 });
 
+test("parallel writes cannot get past the session budget", async () => {
+  let asked = 0;
+  const { client } = await start(
+    { ML_READ_ONLY: "false", ML_MAX_WRITES_PER_SESSION: "1" },
+    // the human takes a moment, so both calls are in flight at once
+    async () => (asked++, await new Promise((r) => setTimeout(r, 200)), { action: "accept", content: { confirm: true } })
+  );
+  const results = await Promise.all([answer(client), answer(client), answer(client)]);
+  assert.equal(results.filter((r) => /ML_MAX_WRITES_PER_SESSION/.test(text(r))).length, 2);
+  assert.equal(asked, 1);
+  await client.close();
+});
+
 test("the human sees what is sent: invisible characters removed before the dialog", async () => {
   let shown = "";
   const { client } = await start({ ML_READ_ONLY: "false" }, async (req) => {
@@ -175,19 +194,56 @@ test("messages: outside MLB/MLC a plain conversation goes to the buyer; no pack 
 test("question blacklist: block and unblock change the seller's own list", async () => {
   const { client, requests } = await start({ ML_READ_ONLY: "false" }, confirm, true);
   await client.callTool({ name: "manage_question_blacklist", arguments: { action: "block", user_id: 42 } });
-  await client.callTool({ name: "manage_question_blacklist", arguments: { action: "unblock", user_id: 42 } });
+  const unblock = await client.callTool({ name: "manage_question_blacklist", arguments: { action: "unblock", user_id: 42 } });
+  assert.ok(!unblock.isError, "a 200 with an empty body is a success: " + text(unblock));
   const writes = requests().filter((q) => q.method !== "GET").map((q) => [q.method, q.path, q.body]);
   assert.deepEqual(writes, [
     ["POST", "/users/999/questions_blacklist", { user_id: 42 }],
     ["DELETE", "/users/999/questions_blacklist/42", undefined],
   ]);
+  assert.equal(requests().filter((q) => q.path === "/users/me").length, 1, "seller id is cached");
+  await client.close();
+});
+
+test("orders and questions carry the ids other tools need", async () => {
+  const { client } = await start({}, null, true);
+  const orders = text(await client.callTool({ name: "get_orders", arguments: {} }));
+  assert.match(orders, /"buyer_id": 42/);
+  assert.match(orders, /"shipping_id": 777/);
+  const questions = text(await client.callTool({ name: "get_questions", arguments: {} }));
+  assert.match(questions, /"buyer_id": 42/);
+  await client.close();
+});
+
+test("create_item: uploaded picture ids go as {id}, URLs as {source}", async () => {
+  const { client, requests } = await start({ ML_READ_ONLY: "false" }, confirm, true);
+  const r = await client.callTool({
+    name: "create_item",
+    arguments: { title: "Caneca azul", category_id: "MLB1", price: 50, available_quantity: 3, pictures: ["pic1", "https://exemplo.com/caneca.jpg"] },
+  });
+  assert.ok(!r.isError, text(r));
+  const [post] = requests().filter((q) => q.method === "POST" && q.path === "/items");
+  assert.deepEqual(post.body.pictures, [{ id: "pic1" }, { source: "https://exemplo.com/caneca.jpg" }]);
+  await client.close();
+});
+
+test("ids that would reach another endpoint are refused before any request", async () => {
+  const { client, requests } = await start({}, null, true);
+  for (const item_id of ["./MLB1", "MLB1/description"]) {
+    const r = await client.callTool({ name: "get_item", arguments: { item_id } });
+    assert.match(text(r), /suspicious id/, item_id);
+  }
+  assert.throws(() => requests(), /ENOENT/, "no request reached the API");
   await client.close();
 });
 
 test("a local picture goes to /pictures/items/upload; upload_video is gone", async () => {
   const img = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "mcp-meli-img-")), "foto.jpg");
-  fs.writeFileSync(img, "not really a jpeg");
+  const fake = img.replace("foto.jpg", "tokens.jpg");
+  fs.writeFileSync(img, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]));
+  fs.writeFileSync(fake, '{"refresh_token":"x"}');
   const { client, requests } = await start({ ML_READ_ONLY: "false" }, confirm, true);
+  assert.match(text(await client.callTool({ name: "upload_picture", arguments: { file_path: fake } })), /not a JPEG/);
   const r = await client.callTool({ name: "upload_picture", arguments: { file_path: img } });
   assert.match(text(r), /pic1/);
   assert.deepEqual(requests().filter((q) => q.method === "POST").map((q) => [q.path, q.body]), [["/pictures/items/upload", "multipart"]]);
