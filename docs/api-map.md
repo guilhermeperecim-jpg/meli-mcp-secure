@@ -1,6 +1,6 @@
 # Mapa da API do Mercado Livre
 
-Todos os endpoints são relativos a `https://api.mercadolibre.com` (exceto a autorização OAuth, em `https://auth.mercadolivre.com.br`). `{site}` = `ML_SITE_ID` (padrão `MLB`), `{me}` = id do vendedor autenticado via `GET /users/me`.
+Todos os endpoints são relativos a `https://api.mercadolibre.com` (exceto a autorização OAuth, no domínio do país de `ML_SITE_ID`: `auth.mercadolivre.com.br` para MLB, `auth.mercadolibre.com.ar` para MLA, e assim por diante). `{site}` = `ML_SITE_ID` (padrão `MLB`), `{me}` = id do vendedor autenticado via `GET /users/me`.
 
 ## Endpoints utilizados
 
@@ -54,7 +54,7 @@ Todos os endpoints são relativos a `https://api.mercadolibre.com` (exceto a aut
 | `GET /users/{me}/shop` | `get_mercado_shop` |
 | `GET /shops/search` | `get_mercado_shop` (fallback) |
 | `GET /user-warehouses` | `get_warehouses` |
-| `GET https://auth.mercadolivre.com.br/authorization` | fluxo OAuth (`auth-cli`) |
+| `GET https://auth.mercadolivre.com.br/authorization` (ou o domínio do país) | fluxo OAuth (`auth-cli`) |
 | `POST /oauth/token` | fluxo OAuth (`auth-cli`, refresh em `auth.ts`) |
 
 ## Cobertura

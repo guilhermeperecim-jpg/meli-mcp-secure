@@ -32,9 +32,9 @@ Não envie tokens, client secret nem dados de compradores.
 | **Vazamento por mensagem ao comprador.** | Bloqueio de e-mail, telefone, link, CPF/CNPJ formatado e WhatsApp, Telegram e Instagram. | `containsContactInfo` |
 | **Projeto malicioso onde o agente trabalha.** | O `.env` só é lido da pasta do servidor. Os tokens ficam fora do projeto. | `src/config.ts` |
 | **Configuração digitada errado.** | Valor inválido impede o servidor de subir (fail closed). | `resolveSafety` |
-| **Path traversal na URL da API.** | IDs com `..`, `%`, `?`, `#` ou `\` são recusados. | `buildUrl` em `src/meli-client.ts` |
-| **Leitura de arquivos arbitrários.** | `upload_picture` só aceita .jpg, .jpeg, .png e .webp. | `src/index.ts` |
-| **CSRF no login.** | Parâmetro `state` aleatório, conferido no callback. | `src/auth-cli.ts` |
+| **Path traversal na URL da API.** | Todo ID que entra no caminho precisa ser um trecho simples (letras, números, `_` e `-`), então `MLB1/description` ou `./MLB1` não alcançam outro endpoint. No caminho final, `..`, `%`, `?`, `#` e `\` também são recusados. | `apiPath` e `buildUrl` em `src/meli-client.ts` |
+| **Leitura de arquivos arbitrários.** | `upload_picture` só lê arquivos comuns de até 10 MB, com extensão .jpg, .jpeg, .png ou .webp e conteúdo de imagem conferido pelos primeiros bytes: um `tokens.json` renomeado para `.jpg` é recusado. | `src/index.ts` |
+| **CSRF no login.** | Parâmetro `state` aleatório, conferido no callback. O login escuta só em `127.0.0.1` e responde a um único callback. | `src/auth-cli.ts` |
 | **Vários agentes com os mesmos tokens.** | Gravação atômica. Quem perde a corrida da renovação reaproveita o token novo. | `src/auth.ts`, `src/token-store.ts` |
 | **Dependências comprometidas.** | Lockfile com integridade e `npm ci --ignore-scripts`. A CI roda `npm audit`, as actions são fixadas por SHA e o Dependabot está ativo. | `.github/` |
 

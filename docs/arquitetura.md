@@ -94,7 +94,8 @@ Detalhes importantes:
 1. **`MeliApiError`** (`meli-client.ts`): encapsula status HTTP, mensagem do Meli (`message`/`error` do corpo) e o **corpo completo parseado** (`details`).
 2. **Retry em 401**: uma única tentativa após refresh forçado; se falhar de novo, o erro sobe.
 3. **`fail()` nas ferramentas** (`index.ts`): todo handler é envolto em try/catch e converte exceções em respostas MCP com `isError: true`. Quando o erro é um `MeliApiError` com `details`, o corpo do Meli é anexado à mensagem — é isso que permite ao LLM corrigir erros de validação do `create_item` e entender erros de escopo (Ads/Full/Shops).
-4. **Degradação graciosa**: endpoints opcionais falham sem derrubar a chamada principal (ex.: mensagens em `get_claim_detail` são omitidas se o endpoint falhar; `get_mercado_shop` responde `{shop: null}` quando a conta não tem loja). Respostas binárias (`get_shipment_label`) checam o `content-type` e convertem corpos JSON de erro em exceção em vez de salvar o erro como arquivo.
+4. **Tempo limite**: chamadas à API e a troca de tokens do login expiram em 30 s, em vez de deixar o agente esperando para sempre. Uma resposta 2xx vazia ou que não é JSON (alguns envios respondem só `status 201 created`) conta como sucesso, para uma alteração feita nunca aparecer como erro.
+5. **Degradação graciosa**: endpoints opcionais falham sem derrubar a chamada principal (ex.: mensagens em `get_claim_detail` são omitidas se o endpoint falhar; `get_mercado_shop` responde `{shop: null}` quando a conta não tem loja). Respostas binárias (`get_shipment_label`) checam o `content-type` e convertem corpos JSON de erro em exceção em vez de salvar o erro como arquivo.
 
 ## Decisões de design
 
@@ -111,9 +112,9 @@ Detalhes importantes:
 | Arquivo | Responsabilidade |
 |---|---|
 | `index.ts` | Ponto de entrada do servidor MCP. Registra as 41 ferramentas (descrições em inglês, schemas zod), implementa `ok`/`fail`/`getMyUserId` e conecta o `StdioServerTransport`. |
-| `meli-client.ts` | Cliente HTTP de `api.mercadolibre.com`: `meliGet`, `meliPost`, `meliPut`, `meliDelete`, `meliPostForm` (multipart) e `meliGetRaw` (binário). Anexa o Bearer token, faz retry único em 401 após refresh e normaliza erros em `MeliApiError`. |
+| `meli-client.ts` | Cliente HTTP de `api.mercadolibre.com`: `meliGet`, `meliPost`, `meliPut`, `meliDelete`, `meliPostForm` (multipart) e `meliGetRaw` (binário). Anexa o Bearer token e cabeçalhos extras quando o endpoint pede (ex. `Api-Version` no Product Ads), faz retry único em 401 após refresh, expira em 30 s e normaliza erros em `MeliApiError`. O template `apiPath` monta os caminhos e recusa IDs que não sejam um trecho simples. |
 | `auth.ts` | OAuth 2.0: monta a URL de autorização, troca `code` por tokens, faz refresh com deduplicação de concorrência e persiste sempre os dois tokens (rotação). |
-| `auth-cli.ts` | CLI standalone (`npm run auth`): sobe servidor HTTP em `localhost:3333`, abre o navegador na URL de autorização, captura o `code` no `/callback`, troca por tokens e encerra. |
+| `auth-cli.ts` | CLI standalone (`npm run auth`): sobe servidor HTTP em `127.0.0.1:3333` (no Docker, `0.0.0.0` dentro do container, publicado só no `127.0.0.1` do host), abre o navegador na URL de autorização do país de `ML_SITE_ID`, captura o `code` no `/callback` (um único callback), troca por tokens e encerra. |
 | `token-store.ts` | Leitura/escrita de `tokens.json` (`access_token`, `refresh_token`, `expires_at`), com permissão 0600 e criação do diretório pai. |
 | `config.ts` | Carrega `.env` da pasta do servidor com parser próprio e exporta `config` (credenciais, site, redirect, caminho dos tokens e os valores crus das travas). |
 | `safety.ts` | Valida as travas (fail closed), perfis, filtro de contato, remoção de caracteres invisíveis, quarentena de prompt injection, cercamento das respostas, limite de preço e audit log. |

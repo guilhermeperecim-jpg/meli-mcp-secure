@@ -39,7 +39,7 @@ printf '%s\n%s\n%s\n' \
 3. **Handler** seguindo o padrão `try/catch` + `ok()`/`fail()`, resolvendo o seller id com `getMyUserId()` quando necessário e usando os helpers de `meli-client.ts`.
 4. Se precisar de um novo método HTTP ou formato (binário, multipart), adicione o helper em `src/meli-client.ts` seguindo os existentes.
 5. **Documentação**: adicione a ferramenta na tabela do `README.md` (grupo correto + marcador 📖/✏️ + contagem total) e crie a seção completa em `docs/tools.md` (parâmetros, endpoint, notas). Atualize `docs/api-map.md` se um endpoint novo for usado.
-6. **Segurança**: toda ferramenta passa por `registerTool`. Se ela altera a conta, adicione o nome em `WRITE_TOOLS` (`src/safety.ts`) e nos perfis certos, para ganhar confirmação humana, limite e audit log. Se recebe um caminho de arquivo, restrinja as extensões. Se envia texto a compradores, aplique `containsContactInfo`.
+6. **Segurança**: toda ferramenta passa por `registerTool`. Se ela altera a conta, adicione o nome em `WRITE_TOOLS` (`src/safety.ts`) e nos perfis certos, para ganhar confirmação humana, limite e audit log. Monte o caminho da API com `apiPath`, para que um ID não alcance outro endpoint. Se recebe um caminho de arquivo, confira o tipo pelo conteúdo, não só pela extensão. Se envia texto a compradores, aplique `containsContactInfo`.
 7. **Verificação**: `npm test` passa, e um handshake stdio mostra a nova ferramenta no `tools/list`.
 8. Operações de escrita devem ter aviso explícito na descrição ("real write operation...").
 
