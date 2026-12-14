@@ -546,7 +546,7 @@ registerTool(
   "predict_category",
   {
     description:
-      "Predict the best Mercado Livre category for a product title. ALWAYS call this BEFORE create_item: create_item requires a category_id, and publishing in the wrong category hurts visibility and can be rejected. Pass the product title you intend to publish and pick the top prediction. After choosing a category, call get_category_attributes to discover which attributes are mandatory for that category. Returns a list of predicted categories with id, name and full path (e.g. 'Celulares e Telefones > Celulares e Smartphones').",
+      "Predict the best Mercado Livre category for a product title. ALWAYS call this BEFORE create_item: create_item requires a category_id, and publishing in the wrong category hurts visibility and can be rejected. Pass the product title you intend to publish (in the site's language) and pick the top prediction. After choosing a category, call get_category_attributes to discover which attributes are mandatory for that category. Returns up to 3 predictions, most likely first, each with the category id and name, its domain, and the attributes Meli read from the title (e.g. BRAND, MODEL), useful as a starting point for create_item's attributes.",
     inputSchema: {
       title: z
         .string()
@@ -557,17 +557,19 @@ registerTool(
     try {
       const data = await meliGet<
         Array<{
-          id?: string;
-          name?: string;
-          path_from_root?: Array<{ id?: string; name?: string }>;
-          prediction_probability?: number;
+          domain_id?: string;
+          domain_name?: string;
+          category_id?: string;
+          category_name?: string;
+          attributes?: Array<{ id?: string; value_name?: string }>;
         }>
-      >(apiPath`/sites/${config.siteId}/category_predictor/predict`, { title });
+      >(apiPath`/sites/${config.siteId}/domain_discovery/search`, { q: title, limit: 3 });
       const predictions = (Array.isArray(data) ? data : []).map((p) => ({
-        id: p.id,
-        name: p.name,
-        path_from_root: (p.path_from_root ?? []).map((n) => n.name),
-        prediction_probability: p.prediction_probability,
+        id: p.category_id,
+        name: p.category_name,
+        domain_id: p.domain_id,
+        domain_name: p.domain_name,
+        attributes: (p.attributes ?? []).map((a) => ({ id: a.id, value_name: a.value_name })),
       }));
       return ok({ predictions });
     } catch (err) {
@@ -1234,7 +1236,7 @@ registerTool(
   "get_claims",
   {
     description:
-      "Search the authenticated seller's claims (reclamações) — buyer complaints opened against sales. Open claims hurt seller reputation and have response deadlines, so use this to find claims needing attention (e.g. status 'opened'). Optional status filter and date range (ISO 8601); results are paginated with limit/offset. Returns a compact list with claim id, type (e.g. 'claim', 'return'), status, stage (e.g. 'claim', 'mediation'), resource_id (the related order id), reason id and creation date. Call get_claim_detail on a claim id for the full picture.",
+      "Search the authenticated seller's claims (reclamações) — buyer complaints opened against sales. Open claims hurt seller reputation and have response deadlines, so use this to find claims needing attention (e.g. status 'opened'). Optional status filter and date range (ISO 8601); results are paginated with limit/offset. Returns a compact list with claim id, type (e.g. 'mediations', 'returns'), status, stage ('claim', or 'dispute' once Meli mediates), resource_id (the related order id), reason id and creation date. Call get_claim_detail on a claim id for the full picture.",
     inputSchema: {
       status: z
         .string()
@@ -1243,11 +1245,11 @@ registerTool(
       date_from: z
         .string()
         .optional()
-        .describe("Only claims created on/after this date (ISO 8601, e.g. '2026-01-01T00:00:00.000-03:00')"),
+        .describe("Only claims created after this date (ISO 8601 with milliseconds, e.g. '2026-01-01T00:00:00.000-03:00')"),
       date_to: z
         .string()
         .optional()
-        .describe("Only claims created on/before this date (ISO 8601)"),
+        .describe("Only claims created before this date (ISO 8601 with milliseconds)"),
       limit: z
         .number()
         .int()
@@ -1267,20 +1269,20 @@ registerTool(
   async ({ status, date_from, date_to, limit, offset }) => {
     try {
       const sellerId = await getMyUserId();
+      // the API's date filter: range=date_created:after:X,before:Y
+      const dates = [date_from && `after:${date_from}`, date_to && `before:${date_to}`].filter(Boolean);
       const data = await meliGet<{
         paging?: { total?: number };
         data?: Array<Record<string, unknown>>;
-        results?: Array<Record<string, unknown>>;
-      }>("/post-purchase/claims/search", {
-        seller_id: sellerId,
+      }>("/post-purchase/v1/claims/search", {
+        "players.user_id": sellerId,
+        "players.role": "respondent",
         status,
-        "date_created.from": date_from,
-        "date_created.to": date_to,
+        range: dates.length ? `date_created:${dates.join(",")}` : undefined,
         limit,
         offset,
       });
-      const raw = data.data ?? data.results ?? [];
-      const claims = raw.map((c) => ({
+      const claims = (data.data ?? []).map((c) => ({
         id: c.id,
         type: c.type,
         status: c.status,
@@ -1300,7 +1302,7 @@ registerTool(
   "get_claim_detail",
   {
     description:
-      "Get the full details of a single claim (reclamação), including its type, status, stage, reason, related order id, the parties involved (complainant = buyer, respondent = seller), the resolution when the claim is closed, and the recent messages in the claim thread. Use this after get_claims to understand a specific claim before replying with send_claim_message. If the messages endpoint is unavailable, messages are simply omitted — the rest of the detail is still returned.",
+      "Get the full details of a single claim (reclamação), including its type, status, stage, reason, related order id, the parties involved (complainant = buyer, respondent = seller), the resolution when the claim is closed, related_entities ('return' means get_returns has the return for this claim), and the messages in the claim thread. Use this after get_claims to understand a specific claim before replying with send_claim_message. If the messages endpoint is unavailable, messages are simply omitted — the rest of the detail is still returned.",
     inputSchema: {
       claim_id: z
         .number().int().positive()
@@ -1310,7 +1312,7 @@ registerTool(
   async ({ claim_id }) => {
     try {
       const c = await meliGet<Record<string, unknown>>(
-        apiPath`/post-purchase/claims/${claim_id}`
+        apiPath`/post-purchase/v1/claims/${claim_id}`
       );
       const players = Array.isArray(c.players)
         ? (c.players as Array<Record<string, unknown>>).map((p) => ({
@@ -1324,15 +1326,16 @@ registerTool(
       let messages: Array<Record<string, unknown>> | undefined;
       try {
         const raw = await meliGet<unknown>(
-          apiPath`/post-purchase/claims/${claim_id}/messages`
+          apiPath`/post-purchase/v1/claims/${claim_id}/messages`
         );
         const list = Array.isArray(raw)
           ? raw
           : ((raw as { data?: Array<Record<string, unknown>> }).data ?? []);
         messages = (list as Array<Record<string, unknown>>).map((m) => ({
           from: m.sender_role,
+          to: m.receiver_role,
           text: m.message,
-          date: m.date_created,
+          date: m.message_date ?? m.date_created,
         }));
       } catch {
         messages = undefined;
@@ -1347,6 +1350,8 @@ registerTool(
         resource_id: c.resource_id,
         players,
         resolution,
+        // contains "return" when the claim has a return: see get_returns
+        related_entities: c.related_entities ?? [],
         date_created: c.date_created,
         last_updated: c.last_updated,
         ...(messages !== undefined ? { messages } : {}),
@@ -1361,7 +1366,7 @@ registerTool(
   "send_claim_message",
   {
     description:
-      "Send a message inside a claim (reclamação) thread as the seller. This is a REAL message visible to the buyer AND to Mercado Livre's mediation team — it becomes part of the claim record, so confirm the exact text with the user before sending. The same moderation rules as buyer messaging apply: no contact information, links, phone numbers or e-mails, under risk of sanctions. Use get_claim_detail first to read the thread context. Returns the created message id and date.",
+      "Send a message inside a claim (reclamação) thread as the seller. This is a REAL message visible to the buyer AND to Mercado Livre's mediation team — it becomes part of the claim record, so confirm the exact text with the user before sending. The same moderation rules as buyer messaging apply: no contact information, links, phone numbers or e-mails, under risk of sanctions. Use get_claim_detail first to read the thread context and stage: in the 'claim' stage write to the buyer (receiver_role 'complainant'); in the 'dispute' stage write to Meli's mediator ('mediator'). Returns a confirmation.",
     inputSchema: {
       claim_id: z
         .number().int().positive()
@@ -1369,23 +1374,25 @@ registerTool(
       text: z
         .string()
         .describe("Message text; visible to buyer and Meli mediation, no contact info or links"),
+      receiver_role: z
+        .enum(["complainant", "mediator"])
+        .optional()
+        .default("complainant")
+        .describe("'complainant' (the buyer, default) or 'mediator' when the claim is in the dispute stage"),
     },
   },
-  async ({ claim_id, text }) => {
+  async ({ claim_id, text, receiver_role }) => {
     try {
       if (containsContactInfo(text)) {
         return fail(new Error(CONTACT_INFO_MESSAGE));
       }
-      const sent = await meliPost<Record<string, unknown>>(
-        apiPath`/post-purchase/claims/${claim_id}/messages`,
-        { sender_role: "respondent", message: text }
-      );
-      return ok({
-        id: sent.id,
-        claim_id,
-        date_created: sent.date_created,
-        status: sent.status,
+      // answers 201 with no useful body
+      await meliPost(apiPath`/post-purchase/v1/claims/${claim_id}/actions/send-message`, {
+        receiver_role,
+        message: text,
+        attachments: [],
       });
+      return ok({ sent: true, claim_id, receiver_role });
     } catch (err) {
       return fail(err);
     }
@@ -1396,50 +1403,42 @@ registerTool(
   "get_returns",
   {
     description:
-      "List the authenticated seller's product returns (devoluções) — items buyers sent back, usually linked to a claim. Use this to track return requests and their statuses; call get_claim_detail on the linked claim id for the full context and message thread. Returns a compact list with return id, claim id, order id, status and creation date, paginated with limit/offset. Accounts without returns may yield an API error — it is surfaced gracefully instead of crashing.",
+      "Get the product return (devolução) attached to a claim — an item a buyer is sending back. Meli has no search across returns: find the claim with get_claims, and get_claim_detail shows related_entities containing 'return' when the claim has one. Returns the return id, status (e.g. 'shipped', 'delivered'), subtype (total/partial), what happens to the money (status_money, refund_at), the orders and quantities being returned, and the return shipments with status and tracking number.",
     inputSchema: {
-      status: z
-        .string()
-        .optional()
-        .describe("Return status filter, e.g. 'opened', 'closed'. Omit to list all"),
-      limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(50)
-        .optional()
-        .default(10)
-        .describe("Max returns to return, 1-50 (default 10)"),
-      offset: z
-        .number()
-        .int()
-        .min(0)
-        .optional()
-        .describe("Pagination offset"),
+      claim_id: z
+        .number().int().positive()
+        .describe("Numeric claim id from get_claims"),
     },
   },
-  async ({ status, limit, offset }) => {
+  async ({ claim_id }) => {
     try {
-      const sellerId = await getMyUserId();
-      const data = await meliGet<{
-        paging?: { total?: number };
-        data?: Array<Record<string, unknown>>;
-        results?: Array<Record<string, unknown>>;
-      }>("/post-purchase/returns/search", {
-        seller_id: sellerId,
-        status,
-        limit,
-        offset,
-      });
-      const raw = data.data ?? data.results ?? [];
-      const returns = raw.map((r) => ({
+      const r = await meliGet<Record<string, unknown>>(
+        apiPath`/post-purchase/v2/claims/${claim_id}/returns`
+      );
+      const list = (v: unknown) => (Array.isArray(v) ? v : []) as Array<Record<string, unknown>>;
+      return ok({
         id: r.id,
-        claim_id: r.claim_id,
-        order_id: r.order_id,
+        claim_id: r.claim_id ?? claim_id,
         status: r.status,
+        subtype: r.subtype,
+        status_money: r.status_money,
+        refund_at: r.refund_at,
         date_created: r.date_created,
-      }));
-      return ok({ total: data.paging?.total ?? returns.length, returns });
+        date_closed: r.date_closed,
+        orders: list(r.orders).map((o) => ({
+          order_id: o.order_id,
+          item_id: o.item_id,
+          return_quantity: o.return_quantity,
+        })),
+        // the destination name only: the full address is not needed to track it
+        shipments: list(r.shipments).map((s) => ({
+          shipment_id: s.shipment_id,
+          status: s.status,
+          tracking_number: s.tracking_number,
+          type: s.type,
+          destination: (s.destination as { name?: string } | undefined)?.name,
+        })),
+      });
     } catch (err) {
       return fail(err);
     }
@@ -1947,7 +1946,7 @@ registerTool(
   "get_promotions",
   {
     description:
-      "List the promotions/campaigns Mercado Livre offers to the authenticated seller (daily deals, lightning deals, etc.) — both campaigns you can join (status 'candidate') and ones already running ('started'). Use this to discover discount opportunities, then inspect participants with get_promotion_items or join with add_item_to_promotion. May legitimately return an empty list when there are no active campaigns for the account. Returns a compact list with id, type, status, title and start/finish dates, paginated with limit/offset.",
+      "List the promotions/campaigns Mercado Livre offers to the authenticated seller (daily deals, lightning deals, etc.) — both campaigns you can join (status 'candidate') and ones already running ('started'). Use this to discover discount opportunities, then inspect participants with get_promotion_items or join with add_item_to_promotion. May legitimately return an empty list when there are no active campaigns for the account. Returns each promotion's id, type (DEAL, MARKETPLACE_CAMPAIGN, LIGHTNING, DOD, VOLUME, SMART, ...; needed by get_promotion_items and add_item_to_promotion), status, name, start/finish dates, the deadline to accept, and its benefits (e.g. how much of a co-financed discount Meli pays).",
     inputSchema: {
       status: z
         .string()
@@ -1957,47 +1956,29 @@ registerTool(
         .string()
         .optional()
         .describe("Promotion type filter, e.g. 'DEAL', 'LIGHTNING'. Omit to list all types"),
-      limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(50)
-        .optional()
-        .default(10)
-        .describe("Max promotions to return, 1-50 (default 10)"),
-      offset: z
-        .number()
-        .int()
-        .min(0)
-        .optional()
-        .describe("Pagination offset"),
     },
   },
-  async ({ status, promotion_type, limit, offset }) => {
+  async ({ status, promotion_type }) => {
     try {
       const sellerId = await getMyUserId();
-      const data = await meliGet<{
-        paging?: { total?: number };
-        results?: Array<Record<string, unknown>>;
-      }>("/seller-promotions/promotions", {
-        seller_id: sellerId,
-        status,
-        promotion_type,
-        limit,
-        offset,
-      });
-      const promotions = (data.results ?? []).map((p) => ({
-        id: p.id,
-        type: p.type,
-        status: p.status,
-        title: p.title ?? p.name,
-        start_date: p.start_date,
-        finish_date: p.finish_date,
-      }));
-      return ok({
-        total: data.paging?.total ?? promotions.length,
-        promotions,
-      });
+      const data = await meliGet<{ results?: Array<Record<string, unknown>> }>(
+        apiPath`/seller-promotions/users/${sellerId}`,
+        { app_version: "v2" }
+      );
+      // the API takes no filters here: a seller has a handful of invitations
+      const promotions = (data.results ?? [])
+        .filter((p) => (status === undefined || p.status === status) && (promotion_type === undefined || p.type === promotion_type))
+        .map((p) => ({
+          id: p.id,
+          type: p.type,
+          status: p.status,
+          name: p.name,
+          start_date: p.start_date,
+          finish_date: p.finish_date,
+          deadline_date: p.deadline_date,
+          benefits: p.benefits,
+        }));
+      return ok({ total: promotions.length, promotions });
     } catch (err) {
       return fail(err);
     }
@@ -2008,11 +1989,18 @@ registerTool(
   "get_promotion_items",
   {
     description:
-      "List the items already participating in a specific promotion campaign, with their promotional price, original price and status. Use this to check which of your items are in a campaign (and at what price) after adding them with add_item_to_promotion, or to audit active discounts. Get the promotion_id from get_promotions. Paginated with limit/offset.",
+      "List the items already participating in a specific promotion campaign, with their promotional price, original price and status. Use this to check which of your items are in a campaign (and at what price) after adding them with add_item_to_promotion, or to audit active discounts. Get the promotion_id and promotion_type from get_promotions. For more items, call again with the search_after this call returned (it expires in 5 minutes).",
     inputSchema: {
       promotion_id: z
         .string()
         .describe("Promotion id from get_promotions"),
+      promotion_type: z
+        .string()
+        .describe("The promotion's type from get_promotions, e.g. 'DEAL'"),
+      status: z
+        .string()
+        .optional()
+        .describe("Offer status filter: 'started', 'pending' or 'candidate'. Omit to list all"),
       limit: z
         .number()
         .int()
@@ -2021,32 +2009,32 @@ registerTool(
         .optional()
         .default(20)
         .describe("Max items to return, 1-50 (default 20)"),
-      offset: z
-        .number()
-        .int()
-        .min(0)
+      search_after: z
+        .string()
         .optional()
-        .describe("Pagination offset"),
+        .describe("Next-page cursor returned by the previous call"),
     },
   },
-  async ({ promotion_id, limit, offset }) => {
+  async ({ promotion_id, promotion_type, status, limit, search_after }) => {
     try {
-      const sellerId = await getMyUserId();
       const data = await meliGet<{
-        paging?: { total?: number };
+        paging?: { searchAfter?: string; search_after?: string };
         results?: Array<Record<string, unknown>>;
       }>(apiPath`/seller-promotions/promotions/${promotion_id}/items`, {
-        seller_id: sellerId,
+        promotion_type,
+        status,
         limit,
-        offset,
+        search_after,
+        app_version: "v2",
       });
       const items = (data.results ?? []).map((i) => ({
-        item_id: i.item_id ?? i.id,
+        item_id: i.id,
         price: i.price,
         original_price: i.original_price,
         status: i.status,
       }));
-      return ok({ total: data.paging?.total ?? items.length, items });
+      const next = data.paging?.searchAfter ?? data.paging?.search_after;
+      return ok({ items, search_after: next ?? null });
     } catch (err) {
       return fail(err);
     }
@@ -2057,7 +2045,7 @@ registerTool(
   "add_item_to_promotion",
   {
     description:
-      "Submit one of your items to a promotion campaign with the offered deal price — this is a REAL write operation: if Meli approves, the item starts being sold at the promotional price for the campaign duration. Confirm the price with the user before calling. Flow: get_promotions (find a 'candidate' campaign) → add_item_to_promotion with the deal_price within the campaign's allowed range. Returns the submission result with item id and status.",
+      "Submit one of your items to a promotion campaign with the offered deal price — this is a REAL write operation: if Meli approves, the item starts being sold at the promotional price for the campaign duration. Confirm the price with the user before calling. Flow: get_promotions (find a 'candidate' campaign and its type) → add_item_to_promotion. Always send deal_price (checked against the price change limit); DEAL also accepts top_deal_price, and LIGHTNING also needs stock. Campaigns where Meli sets the price from the benefits (MARKETPLACE_CAMPAIGN, SMART) are not supported here, since that price cannot be checked: the seller joins those on the Mercado Livre site. Returns the resulting price and original price, and the offer_id when Meli creates one.",
     inputSchema: {
       item_id: z
         .string()
@@ -2065,37 +2053,47 @@ registerTool(
       promotion_id: z
         .string()
         .describe("Promotion id from get_promotions"),
+      promotion_type: z
+        .string()
+        .describe("The promotion's type from get_promotions, e.g. 'DEAL' or 'MARKETPLACE_CAMPAIGN'"),
       deal_price: z
         .number()
         .positive()
-        .describe("Promotional price offered for the item during the campaign"),
+        .describe("Promotional price for the item during the campaign"),
       top_deal_price: z
         .number()
         .positive()
         .optional()
-        .describe("Optional lower price for extra exposure within the campaign (top deal)"),
+        .describe("DEAL only, optional: lower price for buyers with Mercado Pontos level 3 to 6"),
+      stock: z
+        .number()
+        .int()
+        .positive()
+        .optional()
+        .describe("LIGHTNING only: units reserved for the deal"),
     },
   },
-  async ({ item_id, promotion_id, deal_price, top_deal_price }) => {
+  async ({ item_id, promotion_id, promotion_type, deal_price, top_deal_price, stock }) => {
     try {
       const refused = await checkPriceChange(
         item_id,
         top_deal_price === undefined ? [deal_price] : [deal_price, top_deal_price]
       );
       if (refused) return fail(new Error(refused));
-      const sellerId = await getMyUserId();
-      const body: Record<string, unknown> = { promotion_id, deal_price };
-      if (top_deal_price !== undefined) body.top_deal_price = top_deal_price;
+      const body = { promotion_id, promotion_type, deal_price, top_deal_price, stock };
       const result = await meliPost<Record<string, unknown>>(
         apiPath`/seller-promotions/items/${item_id}`,
-        body,
-        { seller_id: sellerId }
+        body, // JSON.stringify drops the fields left undefined
+        { app_version: "v2" }
       );
       return ok({
-        item_id: result.item_id ?? item_id,
+        item_id,
         promotion_id,
-        price: result.price ?? deal_price,
-        status: result.status,
+        promotion_type,
+        price: result.price,
+        top_price: result.top_price,
+        original_price: result.original_price,
+        offer_id: result.offer_id,
       });
     } catch (err) {
       return fail(err);
@@ -2111,12 +2109,12 @@ registerTool(
   "get_ads_campaigns",
   {
     description:
-      "List the seller's Mercado Ads (Product Ads) campaigns. Use this for advertising questions: which campaigns exist, their status, daily budget and bidding strategy. Gotcha: this requires the advertising scope granted to the app and an active ads account — if either is missing, Meli answers with a scope/permission error, which is surfaced clearly so you know the feature isn't available. Get campaign ids here, then check performance with get_ads_campaign_metrics. Returns a compact list with campaign id, name, status, budget and strategy.",
+      "List the seller's Mercado Ads (Product Ads) campaigns. Use this for advertising questions: which campaigns exist, their status, daily budget and bidding strategy. Gotcha: this requires the advertising scope granted to the app and an active ads account — if either is missing, Meli answers with a scope/permission error, which is surfaced clearly so you know the feature isn't available. Get campaign ids here, then check performance with get_ads_campaign_metrics. Returns a compact list with campaign id, name, status, daily budget and currency, strategy (PROFITABILITY, INCREASE or VISIBILITY) and the target ACOS.",
     inputSchema: {
       status: z
         .string()
         .optional()
-        .describe("Campaign status filter, e.g. 'active', 'paused'. Omit to list all"),
+        .describe("Campaign status filter: 'active' or 'paused'. Omit to list all"),
       limit: z
         .number()
         .int()
@@ -2135,22 +2133,30 @@ registerTool(
   },
   async ({ status, limit, offset }) => {
     try {
-      const sellerId = await getMyUserId();
+      // campaigns hang off the ads account (advertiser), not the user id
+      const { advertisers = [] } = await meliGet<{
+        advertisers?: Array<{ advertiser_id?: number; site_id?: string }>;
+      }>("/advertising/advertisers", { product_id: "PADS" }, { "Api-Version": "1" });
+      const advertiser = advertisers.find((a) => a.site_id === config.siteId);
+      if (!advertiser) {
+        return fail(new Error(`No Product Ads account for site ${config.siteId}: the seller must enable it under Meu perfil > Publicidade`));
+      }
       const data = await meliGet<{
         paging?: { total?: number };
         results?: Array<Record<string, unknown>>;
-      }>("/advertising/product_ads/campaigns", {
-        user_id: sellerId,
-        status,
-        limit,
-        offset,
-      });
+      }>(
+        apiPath`/advertising/${config.siteId}/advertisers/${advertiser.advertiser_id}/product_ads/campaigns/search`,
+        { "filters[status]": status, limit, offset },
+        { "Api-Version": "2" }
+      );
       const campaigns = (data.results ?? []).map((c) => ({
         id: c.id,
-        name: c.name ?? c.title,
+        name: c.name,
         status: c.status,
-        budget: c.budget ?? c.daily_budget,
-        strategy: c.strategy ?? c.bidding_strategy,
+        budget: c.budget,
+        currency_id: c.currency_id,
+        strategy: c.strategy,
+        acos_target: c.acos_target,
       }));
       return ok({
         total: data.paging?.total ?? campaigns.length,
@@ -2166,7 +2172,7 @@ registerTool(
   "get_ads_campaign_metrics",
   {
     description:
-      "Get performance metrics of a Mercado Ads campaign over a date range (defaults to the last 30 days): impressions, clicks, CTR, cost, attributed sales and ACOS when present. Use this to evaluate ad spend efficiency — a high ACOS means advertising costs eat a large share of the revenue it generates. Get campaign ids from get_ads_campaigns. Requires the advertising scope; scope errors are surfaced clearly. Date format: YYYY-MM-DD.",
+      "Get performance metrics of a Mercado Ads campaign over a date range (defaults to the last 30 days): impressions, clicks, CTR, cost, cost per click, units sold and revenue from the ads, ACOS and ROAS. Use this to evaluate ad spend efficiency — a high ACOS means advertising costs eat a large share of the revenue it generates. Get campaign ids from get_ads_campaigns. Requires the advertising scope; scope errors are surfaced clearly. Date format: YYYY-MM-DD; Meli keeps at most the last 90 days, updated daily around 10:00 (UTC-3).",
     inputSchema: {
       campaign_id: z
         .number().int().positive()
@@ -2187,25 +2193,30 @@ registerTool(
       const to = date_to ?? fmt(new Date());
       const from =
         date_from ?? fmt(new Date(Date.now() - 29 * 24 * 60 * 60 * 1000));
-      const data = await meliGet<Record<string, unknown>>(
-        apiPath`/advertising/product_ads/campaigns/${campaign_id}/metrics`,
-        { date_from: from, date_to: to }
+      const data = await meliGet<{ name?: string; metrics?: Record<string, unknown> }>(
+        apiPath`/advertising/${config.siteId}/product_ads/campaigns/${campaign_id}`,
+        {
+          date_from: from,
+          date_to: to,
+          metrics: "prints,clicks,ctr,cost,cpc,acos,roas,units_quantity,total_amount",
+        },
+        { "Api-Version": "2" }
       );
-      const m = ((data.metrics ?? data.summary ?? data) ?? {}) as Record<
-        string,
-        unknown
-      >;
+      const m = data.metrics ?? {};
       return ok({
         campaign_id,
+        name: data.name,
         date_from: from,
         date_to: to,
-        impressions: m.impressions,
+        impressions: m.prints,
         clicks: m.clicks,
         ctr: m.ctr,
         cost: m.cost,
-        sales: m.sales ?? m.sales_quantity,
-        revenue: m.revenue ?? m.sales_amount,
+        cpc: m.cpc,
+        units_sold: m.units_quantity,
+        revenue: m.total_amount,
         acos: m.acos,
+        roas: m.roas,
       });
     } catch (err) {
       return fail(err);

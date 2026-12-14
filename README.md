@@ -140,7 +140,7 @@ Legenda: 📖 leitura · ✏️ escrita (operação real na conta)
 | `get_claims` | 📖 | Busca reclamações do vendedor (filtros de status e período) |
 | `get_claim_detail` | 📖 | Detalhes de uma reclamação, incluindo as mensagens do thread |
 | `send_claim_message` | ✏️ | Responde dentro do thread de uma reclamação (visível à mediação) |
-| `get_returns` | 📖 | Lista devoluções de produtos, geralmente ligadas a reclamações |
+| `get_returns` | 📖 | Devolução ligada a uma reclamação: status, reembolso e rastreio |
 
 ### Reputação & Métricas
 
