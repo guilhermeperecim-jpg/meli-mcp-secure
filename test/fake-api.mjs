@@ -13,6 +13,11 @@ function answer(method, url) {
   if (p === "/items/bulk") {
     return url.searchParams.get("ids").split(",").map((id) => ({ id, status_code: 200, body: { id, title: `Item ${id}` } }));
   }
+  if (p === "/orders/search") {
+    return { paging: { total: 1 }, results: [{ id: 555, buyer: { id: 42, nickname: "COMPRADOR" }, shipping: { id: 777 }, order_items: [] }] };
+  }
+  if (p === "/questions/search") return { total: 1, questions: [{ id: 1, item_id: "MLB1", from: { id: 42 }, text: "Tem azul?" }] };
+  if (method === "POST" && p === "/items") return { id: "MLB999", status: "active" };
   if (p === "/orders/555") return { id: 555, pack_id: 2000000000000777, buyer: { id: 42 } };
   if (p === "/orders/556") return { id: 556, pack_id: null, buyer: { id: 43 } };
   if (method === "GET" && p === `/messages/packs/2000000000000777/sellers/${SELLER}`) {
@@ -25,7 +30,8 @@ function answer(method, url) {
     return { conversation_status: { path: `/packs/556/sellers/${SELLER}` }, messages: [] };
   }
   if (method === "POST" && p.startsWith("/messages/packs/")) return { id: "sent1", status: "available" };
-  if (p.startsWith(`/users/${SELLER}/questions_blacklist`)) return {};
+  // unblock answers 200 with no body, which must count as success
+  if (p.startsWith(`/users/${SELLER}/questions_blacklist`)) return method === "DELETE" ? "" : {};
   if (method === "POST" && p === "/pictures/items/upload") return { id: "pic1" };
   return null;
 }
@@ -36,8 +42,8 @@ globalThis.fetch = async (input, init = {}) => {
   const body = init.body instanceof FormData ? "multipart" : init.body && JSON.parse(init.body);
   fs.appendFileSync(process.env.FAKE_API_LOG, JSON.stringify({ method, path: url.pathname + url.search, body }) + "\n");
   const data = answer(method, url);
-  return new Response(JSON.stringify(data ?? { message: "not found in fake API" }), {
-    status: data ? 200 : 404,
+  return new Response(data === "" ? "" : JSON.stringify(data ?? { message: "not found in fake API" }), {
+    status: data === null ? 404 : 200,
     headers: { "content-type": "application/json" },
   });
 };

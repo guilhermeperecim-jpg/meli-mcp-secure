@@ -31,6 +31,8 @@ export function saveTokens(tokens: StoredTokens): void {
 // The token file holds account credentials; it must not be group/other
 // readable. Warns and fixes the mode when it is too permissive.
 export function enforceTokenPermissions(): void {
+  // Windows has no POSIX modes: stat always reports 0666 and chmod cannot fix it
+  if (process.platform === "win32") return;
   try {
     const st = fs.statSync(config.tokensFile);
     if (st.mode & 0o077) {

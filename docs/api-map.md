@@ -61,8 +61,8 @@ Todos os endpoints são relativos a `https://api.mercadolibre.com` (exceto a aut
 ### Áreas cobertas
 
 - **Busca e itens**: search público, detalhe, multiget, visitas
-- **Publicação de anúncios**: category predictor, atributos obrigatórios, tipos/taxas de anúncio, criação, upload de mídia (foto/vídeo)
-- **Gestão de anúncios**: atualização de preço/estoque/título/vídeo, pausa/ativação/fechamento
+- **Publicação de anúncios**: category predictor, atributos obrigatórios, tipos/taxas de anúncio, criação, upload de fotos
+- **Gestão de anúncios**: atualização de preço/estoque/título, pausa/ativação/fechamento
 - **Perguntas**: busca, resposta, blacklist
 - **Pedidos e envios**: busca de pedidos, detalhe do envio, etiqueta (PDF/ZPL2)
 - **Mensageria pós-venda**: leitura e envio (orders + claims)

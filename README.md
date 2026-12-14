@@ -109,7 +109,7 @@ Legenda: 📖 leitura · ✏️ escrita (operação real na conta)
 
 | Ferramenta | Tipo | Descrição |
 |---|---|---|
-| `update_item` | ✏️ | Atualiza preço, estoque, título ou vídeo de um anúncio existente |
+| `update_item` | ✏️ | Atualiza preço, estoque ou título de um anúncio existente |
 | `update_item_status` | ✏️ | Pausa, ativa ou fecha um anúncio (fechar com vendas é irreversível) |
 
 ### Perguntas
@@ -311,7 +311,7 @@ Correções com teste contra uma conta real são bem-vindas.
 
 ```
 ├── src/
-│   ├── index.ts        # Servidor MCP: as 42 ferramentas, confirmação humana e guarda das respostas
+│   ├── index.ts        # Servidor MCP: as 41 ferramentas, confirmação humana e guarda das respostas
 │   ├── safety.ts       # Configuração fail-closed, perfis, quarentena, filtros, limites, audit log
 │   ├── meli-client.ts  # Cliente HTTP da API (Bearer, retry em 401, guarda de caminho)
 │   ├── auth.ts         # OAuth 2.0: URL com state, troca e renovação de tokens

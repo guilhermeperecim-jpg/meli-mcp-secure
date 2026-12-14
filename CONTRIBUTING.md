@@ -14,7 +14,7 @@ npm run auth           # autenticação OAuth (opcional para testar o build)
 npm start              # sobe o servidor em stdio
 ```
 
-Verificação rápida sem credenciais: o comando abaixo deve listar as 32 ferramentas de leitura (com `ML_READ_ONLY=false`, as 42).
+Verificação rápida sem credenciais: o comando abaixo deve listar as 32 ferramentas de leitura (com `ML_READ_ONLY=false`, as 41).
 
 ```bash
 printf '%s\n%s\n%s\n' \

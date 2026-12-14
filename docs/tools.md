@@ -1,6 +1,6 @@
 # Referência completa das ferramentas
 
-Documentação das 42 ferramentas do servidor MCP Mercado Livre, fiel à implementação em `src/index.ts`. Tipos: `leitura` (não altera nada na conta) e `escrita` (operação real no Mercado Livre — confirme com o usuário antes de executar).
+Documentação das 41 ferramentas do servidor MCP Mercado Livre, fiel à implementação em `src/index.ts`. Tipos: `leitura` (não altera nada na conta) e `escrita` (operação real no Mercado Livre — confirme com o usuário antes de executar).
 
 Todos os endpoints são relativos a `https://api.mercadolibre.com`. `{site}` = `ML_SITE_ID` (padrão `MLB`). `{me}` = id do vendedor autenticado, resolvido via `GET /users/me`.
 
@@ -58,7 +58,7 @@ Perguntas de pré-venda recebidas pelo vendedor, mais recentes primeiro.
 | `limit` | int | não | 20 | Máx. de perguntas (1–50) |
 
 - **Endpoint:** `GET /questions/search?seller_id={me}&sort_fields=date_created&sort_types=DESC`
-- **Notas:** o caso mais comum é `status=UNANSWERED` — perguntas sem resposta prejudicam a conversão. O `id` da pergunta é necessário para `answer_question`.
+- **Notas:** o caso mais comum é `status=UNANSWERED` — perguntas sem resposta prejudicam a conversão. O `id` da pergunta é necessário para `answer_question`, e o `buyer_id` (quem perguntou) para `manage_question_blacklist`.
 
 ### get_orders — leitura
 
@@ -71,7 +71,7 @@ Pedidos (vendas) do vendedor, mais recentes primeiro.
 | `status` | string | não | todos | Filtro `order.status`: `confirmed`, `payment_required`, `payment_in_process`, `paid`, `shipped`, `delivered`, `cancelled` |
 
 - **Endpoint:** `GET /orders/search?seller={me}&sort=date_desc`
-- **Retorno:** id, data (ISO 8601), status, valor total, moeda, nickname do comprador e itens (id, título, quantidade, preço unitário). O `shipping.id` do pedido é o `shipment_id` usado nas ferramentas de Envios.
+- **Retorno:** id, data (ISO 8601), status, valor total, moeda, nickname e `buyer_id` do comprador, `shipping_id` e itens (id, título, quantidade, preço unitário). O `shipping_id` é o `shipment_id` usado nas ferramentas de Envios.
 
 ---
 
@@ -134,7 +134,7 @@ Cria e PUBLICA um anúncio. Operação real: o item fica público e taxas se apl
 | `buying_mode` | string | não | `buy_it_now` | Modo de compra |
 | `currency_id` | string | não | moeda do site (BRL p/ MLB) | Moeda ISO do preço |
 | `description` | string | não | — | Descrição em texto puro (enviada como `plain_text`) |
-| `pictures` | string[] | não | — | URLs de imagens (Meli baixa via `pictures[].source`) |
+| `pictures` | string[] | não | — | URLs de imagens (Meli baixa via `pictures[].source`) ou ids devolvidos por `upload_picture` (vão como `pictures[].id`) |
 | `attributes` | {id, value_name}[] | não | — | Atributos; DEVE incluir todos os obrigatórios da categoria |
 | `shipping` | objeto | não | — | Opções de envio, ex. `{free_shipping: true, mode: "me2"}` |
 
@@ -151,7 +151,7 @@ Envia uma imagem para a conta do vendedor e retorna o ID da foto.
 | `file_path` | string | um dos dois | — | Caminho absoluto de arquivo local (multipart) |
 
 - **Endpoints:** `POST /pictures` (JSON `{source: url}`) ou `POST /pictures/items/upload` (multipart `file`)
-- **Notas:** exatamente um de `url`/`file_path` é obrigatório — enviar ambos ou nenhum retorna erro. Para imagens já em URL pública, passar a URL direto em `create_item` também funciona.
+- **Notas:** exatamente um de `url`/`file_path` é obrigatório — enviar ambos ou nenhum retorna erro. O arquivo local precisa ser um JPEG, PNG ou WebP de verdade (o conteúdo é conferido, não só a extensão), de até 10 MB, e não pode ser um atalho (link simbólico). Para imagens já em URL pública, passar a URL direto em `create_item` também funciona.
 
 ---
 

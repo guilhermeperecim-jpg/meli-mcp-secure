@@ -2,11 +2,12 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { config } from "./config.js";
 import {
+  apiPath,
   MeliApiError,
   meliDelete,
   meliGet,
@@ -64,32 +65,37 @@ async function writeRefusal(name: string, args: unknown): Promise<string | null>
   if (writesUsed >= safety.maxWritesPerSession) {
     return `Refused: this session already made ${writesUsed} changes, the ML_MAX_WRITES_PER_SESSION limit. The user can start a new session to continue.`;
   }
-  if (safety.humanConfirmation) {
-    if (!server.server.getClientCapabilities()?.elicitation?.form) {
-      return "Refused: ML_HUMAN_CONFIRMATION=true needs an MCP client that can show a confirmation dialog (elicitation), and this one cannot. Tell the user: they can set ML_HUMAN_CONFIRMATION=false to rely only on the client's own tool approval.";
-    }
-    try {
-      const res = await server.server.elicitInput(
-        {
-          message: `Um agente de IA quer fazer esta alteração na sua conta do Mercado Livre:\n\n${name}\n${JSON.stringify(args, null, 2)}\n\nConfirme só se foi você quem pediu isto.`,
-          requestedSchema: {
-            type: "object",
-            properties: {
-              confirm: { type: "boolean", title: "Confirmo esta alteração", default: false },
-            },
-            required: ["confirm"],
-          },
-        },
-        { timeout: 10 * 60_000 }
-      );
-      if (res.action !== "accept" || res.content?.confirm !== true) {
-        return "Refused: the user did not confirm this change. Do not retry unless the user asks again.";
-      }
-    } catch {
-      return "Refused: the confirmation dialog failed or timed out.";
-    }
-  }
+  // reserved before awaiting the dialog, so parallel calls cannot all pass the check above
   writesUsed++;
+  const refusal = safety.humanConfirmation ? await humanRefusal(name, args) : null;
+  if (refusal) writesUsed--;
+  return refusal;
+}
+
+async function humanRefusal(name: string, args: unknown): Promise<string | null> {
+  if (!server.server.getClientCapabilities()?.elicitation?.form) {
+    return "Refused: ML_HUMAN_CONFIRMATION=true needs an MCP client that can show a confirmation dialog (elicitation), and this one cannot. Tell the user: they can set ML_HUMAN_CONFIRMATION=false to rely only on the client's own tool approval.";
+  }
+  try {
+    const res = await server.server.elicitInput(
+      {
+        message: `Um agente de IA quer fazer esta alteração na sua conta do Mercado Livre:\n\n${name}\n${JSON.stringify(args, null, 2)}\n\nConfirme só se foi você quem pediu isto.`,
+        requestedSchema: {
+          type: "object",
+          properties: {
+            confirm: { type: "boolean", title: "Confirmo esta alteração", default: false },
+          },
+          required: ["confirm"],
+        },
+      },
+      { timeout: 10 * 60_000 }
+    );
+    if (res.action !== "accept" || res.content?.confirm !== true) {
+      return "Refused: the user did not confirm this change. Do not retry unless the user asks again.";
+    }
+  } catch {
+    return "Refused: the confirmation dialog failed or timed out.";
+  }
   return null;
 }
 
@@ -177,9 +183,17 @@ function fail(err: unknown) {
   };
 }
 
-async function getMyUserId(): Promise<number> {
-  const me = await meliGet<{ id: number }>("/users/me");
-  return me.id;
+// shortcut: cached for the process; restart the server after logging in with another account.
+let myUserId: Promise<number> | undefined;
+function getMyUserId(): Promise<number> {
+  myUserId ??= meliGet<{ id: number }>("/users/me").then(
+    (me) => me.id,
+    (err) => {
+      myUserId = undefined; // a failed lookup is retried next time
+      throw err;
+    }
+  );
+  return myUserId;
 }
 
 // Compares each new price against the first price this session saw for the
@@ -192,13 +206,15 @@ async function checkPriceChange(
   itemId: string,
   prices: number[]
 ): Promise<string | null> {
-  const item = await meliGet<{ price?: unknown }>(`/items/${itemId}`);
-  if (typeof item.price === "number" && !priceBaseline.has(itemId)) {
-    priceBaseline.set(itemId, item.price);
+  const item = await meliGet<{ id?: unknown; price?: unknown }>(apiPath`/items/${itemId}`);
+  // keyed by Meli's own id, so another spelling of the same item shares the baseline
+  const key = typeof item.id === "string" ? item.id : itemId;
+  if (typeof item.price === "number" && !priceBaseline.has(key)) {
+    priceBaseline.set(key, item.price);
   }
   for (const p of prices) {
     const err = priceChangeError(
-      priceBaseline.get(itemId) ?? item.price,
+      priceBaseline.get(key) ?? item.price,
       p,
       safety.maxPriceChangePct
     );
@@ -257,7 +273,7 @@ registerTool(
       const data = await meliGet<{
         results?: Array<Record<string, unknown>>;
         paging?: { total?: number };
-      }>(`/sites/${config.siteId}/search`, {
+      }>(apiPath`/sites/${config.siteId}/search`, {
         q: query,
         limit,
         offset,
@@ -297,7 +313,7 @@ registerTool(
   },
   async ({ item_id }) => {
     try {
-      const item = await meliGet<Record<string, unknown>>(`/items/${item_id}`);
+      const item = await meliGet<Record<string, unknown>>(apiPath`/items/${item_id}`);
       const pictures = Array.isArray(item.pictures)
         ? (item.pictures as Array<{ url?: string }>).map((p) => p.url)
         : [];
@@ -359,7 +375,7 @@ registerTool(
       const search = await meliGet<{
         results?: string[];
         paging?: { total?: number };
-      }>(`/users/${userId}/items/search`, { status, limit, offset });
+      }>(apiPath`/users/${userId}/items/search`, { status, limit, offset });
       const ids = search.results ?? [];
       const items: Array<Record<string, unknown>> = [];
       // /items/bulk (which replaced /items?ids=) answers at most 20 ids per call
@@ -390,7 +406,7 @@ registerTool(
   "get_questions",
   {
     description:
-      "List pre-sale questions buyers asked on the authenticated seller's listings, newest first. Use status='UNANSWERED' to find questions still waiting for a reply — that is the most common use case, since unanswered questions hurt conversion. Other status values: 'ANSWERED', 'DELETED', 'BANNED', 'DISABLED'. Use item_id to restrict to one listing. Each question comes back with its id (needed by answer_question), text, item id, status, creation date (ISO 8601), and the answer (text + date) when one exists. Requires authentication.",
+      "List pre-sale questions buyers asked on the authenticated seller's listings, newest first. Use status='UNANSWERED' to find questions still waiting for a reply — that is the most common use case, since unanswered questions hurt conversion. Other status values: 'ANSWERED', 'DELETED', 'BANNED', 'DISABLED'. Use item_id to restrict to one listing. Each question comes back with its id (needed by answer_question), text, item id, buyer_id (the asker, for manage_question_blacklist), status, creation date (ISO 8601), and the answer (text + date) when one exists. Requires authentication.",
     inputSchema: {
       status: z
         .string()
@@ -433,6 +449,7 @@ registerTool(
         return {
           id: q.id,
           item_id: q.item_id,
+          buyer_id: (q.from as { id?: number } | undefined)?.id ?? null,
           status: q.status,
           text: q.text,
           date_created: q.date_created,
@@ -452,7 +469,7 @@ registerTool(
   "get_orders",
   {
     description:
-      "List the authenticated seller's orders (sales), newest first (sort=date_desc). Use this for questions about recent sales, revenue, or what a specific buyer purchased. The optional status filter accepts Mercado Livre order statuses such as 'confirmed', 'payment_required', 'payment_in_process', 'paid', 'shipped', 'delivered' and 'cancelled'. Each order includes id, creation date (ISO 8601), status, total amount, currency, buyer nickname, and line items with item id, title, quantity and unit price. Paginated via limit/offset. Requires authentication.",
+      "List the authenticated seller's orders (sales), newest first (sort=date_desc). Use this for questions about recent sales, revenue, or what a specific buyer purchased. The optional status filter accepts Mercado Livre order statuses such as 'confirmed', 'payment_required', 'payment_in_process', 'paid', 'shipped', 'delivered' and 'cancelled'. Each order includes id, creation date (ISO 8601), status, total amount, currency, buyer nickname and buyer_id, shipping_id (for get_shipment and get_shipment_label), and line items with item id, title, quantity and unit price. Paginated via limit/offset. Requires authentication.",
     inputSchema: {
       limit: z
         .number()
@@ -490,7 +507,7 @@ registerTool(
         "order.status": status,
       });
       const orders = (data.results ?? []).map((o) => {
-        const buyer = (o.buyer ?? {}) as { nickname?: string };
+        const buyer = (o.buyer ?? {}) as { id?: number; nickname?: string };
         const orderItems = Array.isArray(o.order_items)
           ? (o.order_items as Array<Record<string, unknown>>).map((oi) => {
               const item = (oi.item ?? {}) as { id?: string; title?: string };
@@ -509,6 +526,8 @@ registerTool(
           total_amount: o.total_amount,
           currency: o.currency_id,
           buyer_nickname: buyer.nickname ?? null,
+          buyer_id: buyer.id ?? null,
+          shipping_id: (o.shipping as { id?: number } | undefined)?.id ?? null,
           items: orderItems,
         };
       });
@@ -543,7 +562,7 @@ registerTool(
           path_from_root?: Array<{ id?: string; name?: string }>;
           prediction_probability?: number;
         }>
-      >(`/sites/${config.siteId}/category_predictor/predict`, { title });
+      >(apiPath`/sites/${config.siteId}/category_predictor/predict`, { title });
       const predictions = (Array.isArray(data) ? data : []).map((p) => ({
         id: p.id,
         name: p.name,
@@ -571,7 +590,7 @@ registerTool(
   async ({ category_id }) => {
     try {
       const data = await meliGet<Array<Record<string, unknown>>>(
-        `/categories/${category_id}/attributes`
+        apiPath`/categories/${category_id}/attributes`
       );
       const attributes = (Array.isArray(data) ? data : []).map((a) => {
         const tags = a.tags;
@@ -608,7 +627,7 @@ registerTool(
   async () => {
     try {
       const data = await meliGet<Array<{ id?: string; name?: string }>>(
-        `/sites/${config.siteId}/listing_types`
+        apiPath`/sites/${config.siteId}/listing_types`
       );
       const listing_types = (Array.isArray(data) ? data : []).map((t) => ({
         id: t.id,
@@ -643,7 +662,7 @@ registerTool(
   async ({ price, category_id, listing_type_id }) => {
     try {
       const data = await meliGet<Array<Record<string, unknown>>>(
-        `/sites/${config.siteId}/listing_prices`,
+        apiPath`/sites/${config.siteId}/listing_prices`,
         { price, category_id, listing_type_id }
       );
       const options = (Array.isArray(data) ? data : []).map((o) => {
@@ -714,7 +733,7 @@ registerTool(
       pictures: z
         .array(z.string())
         .optional()
-        .describe("Image URLs; Meli downloads them (pictures[].source). For local files, upload first with upload_picture"),
+        .describe("Image URLs (Meli downloads them) or picture ids returned by upload_picture for local files"),
       attributes: z
         .array(
           z.object({
@@ -749,7 +768,8 @@ registerTool(
         body.description = { plain_text: input.description };
       }
       if (input.pictures !== undefined) {
-        body.pictures = input.pictures.map((url) => ({ source: url }));
+        // URLs are downloaded by Meli; anything else is an id from upload_picture
+        body.pictures = input.pictures.map((p) => (/^https?:\/\//i.test(p) ? { source: p } : { id: p }));
       }
       if (input.attributes !== undefined) body.attributes = input.attributes;
       if (input.shipping !== undefined) body.shipping = input.shipping;
@@ -806,7 +826,7 @@ registerTool(
         if (refused) return fail(new Error(refused));
       }
       const updated = await meliPut<Record<string, unknown>>(
-        `/items/${item_id}`,
+        apiPath`/items/${item_id}`,
         body
       );
       return ok({
@@ -855,7 +875,7 @@ registerTool(
       }
       const statusMap = { pause: "paused", activate: "active", close: "closed" } as const;
       const updated = await meliPut<Record<string, unknown>>(
-        `/items/${item_id}`,
+        apiPath`/items/${item_id}`,
         { status: statusMap[action] }
       );
       return ok({ id: updated.id ?? item_id, status: updated.status ?? statusMap[action] });
@@ -876,7 +896,7 @@ registerTool(
       "Post a public answer to a buyer's pre-sale question. The answer is visible to everyone viewing the listing and CANNOT be edited or deleted afterwards — confirm the exact text with the user before sending. Get the question_id from get_questions (typically with status='UNANSWERED'). Returns the answer id, text, status and creation date.",
     inputSchema: {
       question_id: z
-        .number()
+        .number().int().positive()
         .describe("Numeric question id from get_questions"),
       text: z
         .string()
@@ -939,7 +959,20 @@ registerTool(
         if (!IMAGE_EXTENSIONS.has(path.extname(file_path!).toLowerCase())) {
           return fail(new Error("file_path must be a .jpg, .jpeg, .png or .webp image."));
         }
+        // lstat: a link named foto.jpg could point at tokens.json or an SSH key
+        const st = await lstat(file_path!);
+        if (!st.isFile() || st.size > MAX_PICTURE_BYTES) {
+          return fail(new Error("file_path must be a regular file (not a link) of at most 10 MB."));
+        }
         const buffer = await readFile(file_path!);
+        const head = buffer.toString("latin1", 0, 12);
+        const isImage =
+          head.startsWith("\xff\xd8\xff") || // JPEG
+          head.startsWith("\x89PNG\r\n\x1a\n") ||
+          (head.startsWith("RIFF") && head.endsWith("WEBP"));
+        if (!isImage) {
+          return fail(new Error("file_path is not a JPEG, PNG or WebP image."));
+        }
         const form = new FormData();
         form.append(
           "file",
@@ -970,6 +1003,7 @@ registerTool(
 );
 
 const IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
+const MAX_PICTURE_BYTES = 10 * 1024 * 1024; // Meli's upload limit
 
 // ---------------------------------------------------------------------------
 // Envios
@@ -982,14 +1016,14 @@ registerTool(
       "Get the shipping details of a sale: status, substatus, tracking number, dates (ISO 8601), receiver address, shipped items and logistic type (e.g. 'me2', 'flex', 'self_service'). Shipment ids come from orders: each order returned by get_orders has a shipping id (order.shipping.id) — if you only have an order id, call get_orders first to find the shipment id. Status values include 'pending', 'ready_to_ship', 'shipped', 'delivered' and 'cancelled'. Use get_shipment_label to download the printable label for the shipment.",
     inputSchema: {
       shipment_id: z
-        .number()
+        .number().int().positive()
         .describe("Numeric shipment id, taken from an order's shipping.id"),
     },
   },
   async ({ shipment_id }) => {
     try {
       const s = await meliGet<Record<string, unknown>>(
-        `/shipments/${shipment_id}`
+        apiPath`/shipments/${shipment_id}`
       );
       const address = (s.receiver_address ?? {}) as Record<string, unknown>;
       const city = (address.city ?? {}) as { name?: string };
@@ -1033,7 +1067,7 @@ registerTool(
       "Download the Mercado Envios shipping label for a shipment and save it to a local file. Returns the absolute file path and size in bytes so the user can open/print it. The label comes back as PDF (default) or ZPL2 for thermal printers. Gotchas: the label only exists after the shipment is 'ready_to_ship', and some logistic types (e.g. flex / self-service) do not have a printable label — in those cases Meli returns an error, which is surfaced as-is. Shipment ids come from orders (order.shipping.id); call get_orders first if you only have an order id.",
     inputSchema: {
       shipment_id: z
-        .number()
+        .number().int().positive()
         .describe("Numeric shipment id, taken from an order's shipping.id"),
       response_type: z
         .enum(["pdf", "zpl2"])
@@ -1088,7 +1122,7 @@ registerTool(
       "Read the post-sale message conversation with the buyer of a specific order. Use this to see what the buyer asked after the purchase (delivery questions, invoice requests, etc.). Reading does not mark the messages as read for the seller. In Brazil and Chile the buyer's side may show Mercado Livre's messaging agent user id instead of the buyer's. Returns each message with sender/recipient user ids, text, date (ISO 8601) and whether it was read. To reply, use send_message with the same order id.",
     inputSchema: {
       order_id: z
-        .number()
+        .number().int().positive()
         .describe("Numeric order id from get_orders"),
       limit: z
         .number()
@@ -1104,12 +1138,12 @@ registerTool(
     try {
       const sellerId = await getMyUserId();
       const order = await meliGet<{ pack_id?: number | null }>(
-        `/orders/${order_id}`
+        apiPath`/orders/${order_id}`
       );
       const data = await meliGet<{
         paging?: { total?: number };
         messages?: Array<Record<string, unknown>>;
-      }>(`/messages/packs/${order.pack_id ?? order_id}/sellers/${sellerId}`, {
+      }>(apiPath`/messages/packs/${order.pack_id ?? order_id}/sellers/${sellerId}`, {
         tag: "post_sale",
         mark_as_read: "false", // an agent reading must not hide unread messages from the seller
         limit,
@@ -1141,7 +1175,7 @@ registerTool(
       "Send a post-sale message to the buyer of a specific order — this is a REAL message delivered to the buyer, so confirm the exact text with the user before sending. Only for post-sale communication tied to an order. Important Mercado Livre moderation rules: messages are moderated and must NOT contain contact information — no links, phone numbers, e-mails or social media handles; violations can lead to sanctions on the seller's account, up to suspension. Text is limited to 350 characters. The seller cannot start a conversation: the buyer must have written first. Use get_order_messages first to read the conversation context. Returns the sent message id, moderation status and date.",
     inputSchema: {
       order_id: z
-        .number()
+        .number().int().positive()
         .describe("Numeric order id from get_orders"),
       text: z
         .string()
@@ -1158,8 +1192,8 @@ registerTool(
       const order = await meliGet<{
         pack_id?: number | null;
         buyer?: { id?: number };
-      }>(`/orders/${order_id}`);
-      const base = `/messages/packs/${order.pack_id ?? order_id}/sellers/${sellerId}`;
+      }>(apiPath`/orders/${order_id}`);
+      const base = apiPath`/messages/packs/${order.pack_id ?? order_id}/sellers/${sellerId}`;
       const { conversation_status } = await meliGet<{
         conversation_status?: { path?: string };
       }>(base, { tag: "post_sale", mark_as_read: "false", limit: 1 });
@@ -1269,14 +1303,14 @@ registerTool(
       "Get the full details of a single claim (reclamação), including its type, status, stage, reason, related order id, the parties involved (complainant = buyer, respondent = seller), the resolution when the claim is closed, and the recent messages in the claim thread. Use this after get_claims to understand a specific claim before replying with send_claim_message. If the messages endpoint is unavailable, messages are simply omitted — the rest of the detail is still returned.",
     inputSchema: {
       claim_id: z
-        .number()
+        .number().int().positive()
         .describe("Numeric claim id from get_claims"),
     },
   },
   async ({ claim_id }) => {
     try {
       const c = await meliGet<Record<string, unknown>>(
-        `/post-purchase/claims/${claim_id}`
+        apiPath`/post-purchase/claims/${claim_id}`
       );
       const players = Array.isArray(c.players)
         ? (c.players as Array<Record<string, unknown>>).map((p) => ({
@@ -1290,7 +1324,7 @@ registerTool(
       let messages: Array<Record<string, unknown>> | undefined;
       try {
         const raw = await meliGet<unknown>(
-          `/post-purchase/claims/${claim_id}/messages`
+          apiPath`/post-purchase/claims/${claim_id}/messages`
         );
         const list = Array.isArray(raw)
           ? raw
@@ -1330,7 +1364,7 @@ registerTool(
       "Send a message inside a claim (reclamação) thread as the seller. This is a REAL message visible to the buyer AND to Mercado Livre's mediation team — it becomes part of the claim record, so confirm the exact text with the user before sending. The same moderation rules as buyer messaging apply: no contact information, links, phone numbers or e-mails, under risk of sanctions. Use get_claim_detail first to read the thread context. Returns the created message id and date.",
     inputSchema: {
       claim_id: z
-        .number()
+        .number().int().positive()
         .describe("Numeric claim id from get_claims"),
       text: z
         .string()
@@ -1343,7 +1377,7 @@ registerTool(
         return fail(new Error(CONTACT_INFO_MESSAGE));
       }
       const sent = await meliPost<Record<string, unknown>>(
-        `/post-purchase/claims/${claim_id}/messages`,
+        apiPath`/post-purchase/claims/${claim_id}/messages`,
         { sender_role: "respondent", message: text }
       );
       return ok({
@@ -1423,7 +1457,7 @@ registerTool(
       "Get a seller's reputation profile on Mercado Livre — the authenticated account by default, or any seller by user_id (public data). Use this to check the seller's reputation thermometer and service metrics. The level_id is Meli's color scale: red (1_red) is worst, then orange/yellow/light_green, up to green (5_green) — plus Mercado Líder tiers in power_seller_status (e.g. 'silver', 'gold', 'platinum') for top sellers. Metrics include the rates of claims, delayed handling time and cancellations over the last period; keeping these low is what maintains a green reputation. Returns nickname, registration date, transaction totals (total/completed/canceled) and each metric with its rate and value.",
     inputSchema: {
       user_id: z
-        .number()
+        .number().int().positive()
         .optional()
         .describe("Seller user id; omit to check the authenticated account"),
     },
@@ -1431,7 +1465,7 @@ registerTool(
   async ({ user_id }) => {
     try {
       const id = user_id ?? (await getMyUserId());
-      const user = await meliGet<Record<string, unknown>>(`/users/${id}`);
+      const user = await meliGet<Record<string, unknown>>(apiPath`/users/${id}`);
       const rep = (user.seller_reputation ?? {}) as Record<string, unknown>;
       const transactions = (rep.transactions ?? {}) as Record<string, unknown>;
       const metrics = (rep.metrics ?? {}) as Record<string, unknown>;
@@ -1486,7 +1520,7 @@ registerTool(
   },
   async ({ item_ids, date_from, date_to }) => {
     try {
-      const fmt = (d: Date) => d.toISOString().slice(0, 10);
+      const fmt = (d: Date) => d.toLocaleDateString("en-CA"); // YYYY-MM-DD in local time, not UTC
       const to = date_to ?? fmt(new Date());
       const from =
         date_from ?? fmt(new Date(Date.now() - 29 * 24 * 60 * 60 * 1000));
@@ -1591,7 +1625,7 @@ registerTool(
   async ({ product_id }) => {
     try {
       const p = await meliGet<Record<string, unknown>>(
-        `/products/${product_id}`
+        apiPath`/products/${product_id}`
       );
       const attributes = Array.isArray(p.attributes)
         ? (p.attributes as Array<Record<string, unknown>>).map((a) => ({
@@ -1683,7 +1717,7 @@ registerTool(
   async ({ item_id }) => {
     try {
       const data = await meliGet<Record<string, unknown>>(
-        `/suggestions/items/${item_id}/details`
+        apiPath`/suggestions/items/${item_id}/details`
       );
       return ok({
         item_id,
@@ -1720,8 +1754,8 @@ registerTool(
   async ({ category_id, limit }) => {
     try {
       const path = category_id
-        ? `/trends/${config.siteId}/${category_id}`
-        : `/trends/${config.siteId}`;
+        ? apiPath`/trends/${config.siteId}/${category_id}`
+        : apiPath`/trends/${config.siteId}`;
       const data = await meliGet<unknown>(path);
       const list = Array.isArray(data)
         ? data
@@ -1783,7 +1817,7 @@ registerTool(
   async () => {
     try {
       const data = await meliGet<Array<{ id?: string; name?: string }>>(
-        `/sites/${config.siteId}/categories`
+        apiPath`/sites/${config.siteId}/categories`
       );
       const categories = (Array.isArray(data) ? data : []).map((c) => ({
         id: c.id,
@@ -1810,7 +1844,7 @@ registerTool(
   async ({ category_id }) => {
     try {
       const c = await meliGet<Record<string, unknown>>(
-        `/categories/${category_id}`
+        apiPath`/categories/${category_id}`
       );
       const settings = (c.settings ?? {}) as Record<string, unknown>;
       return ok({
@@ -1857,7 +1891,7 @@ registerTool(
         .enum(["list", "block", "unblock"])
         .describe("What to do: 'list' (read-only), 'block' or 'unblock' a user"),
       user_id: z
-        .number()
+        .number().int().positive()
         .optional()
         .describe("User id to block/unblock (required for those actions; ignored for 'list')"),
     },
@@ -1874,7 +1908,7 @@ registerTool(
       const sellerId = await getMyUserId();
       if (action === "list") {
         const data = await meliGet<Record<string, unknown>>(
-          `/users/${sellerId}/questions_blacklist`
+          apiPath`/users/${sellerId}/questions_blacklist`
         );
         const users = Array.isArray(data.users)
           ? (data.users as Array<Record<string, unknown>>).map((u) => ({
@@ -1890,13 +1924,13 @@ registerTool(
         );
       }
       if (action === "block") {
-        await meliPost<unknown>(`/users/${sellerId}/questions_blacklist`, {
+        await meliPost<unknown>(apiPath`/users/${sellerId}/questions_blacklist`, {
           user_id,
         });
         return ok({ action, user_id, blocked: true });
       }
       await meliDelete<unknown>(
-        `/users/${sellerId}/questions_blacklist/${user_id}`
+        apiPath`/users/${sellerId}/questions_blacklist/${user_id}`
       );
       return ok({ action, user_id, blocked: false });
     } catch (err) {
@@ -2001,7 +2035,7 @@ registerTool(
       const data = await meliGet<{
         paging?: { total?: number };
         results?: Array<Record<string, unknown>>;
-      }>(`/seller-promotions/promotions/${promotion_id}/items`, {
+      }>(apiPath`/seller-promotions/promotions/${promotion_id}/items`, {
         seller_id: sellerId,
         limit,
         offset,
@@ -2053,7 +2087,7 @@ registerTool(
       const body: Record<string, unknown> = { promotion_id, deal_price };
       if (top_deal_price !== undefined) body.top_deal_price = top_deal_price;
       const result = await meliPost<Record<string, unknown>>(
-        `/seller-promotions/items/${item_id}`,
+        apiPath`/seller-promotions/items/${item_id}`,
         body,
         { seller_id: sellerId }
       );
@@ -2135,7 +2169,7 @@ registerTool(
       "Get performance metrics of a Mercado Ads campaign over a date range (defaults to the last 30 days): impressions, clicks, CTR, cost, attributed sales and ACOS when present. Use this to evaluate ad spend efficiency — a high ACOS means advertising costs eat a large share of the revenue it generates. Get campaign ids from get_ads_campaigns. Requires the advertising scope; scope errors are surfaced clearly. Date format: YYYY-MM-DD.",
     inputSchema: {
       campaign_id: z
-        .number()
+        .number().int().positive()
         .describe("Campaign id from get_ads_campaigns"),
       date_from: z
         .string()
@@ -2149,12 +2183,12 @@ registerTool(
   },
   async ({ campaign_id, date_from, date_to }) => {
     try {
-      const fmt = (d: Date) => d.toISOString().slice(0, 10);
+      const fmt = (d: Date) => d.toLocaleDateString("en-CA"); // YYYY-MM-DD in local time, not UTC
       const to = date_to ?? fmt(new Date());
       const from =
         date_from ?? fmt(new Date(Date.now() - 29 * 24 * 60 * 60 * 1000));
       const data = await meliGet<Record<string, unknown>>(
-        `/advertising/product_ads/campaigns/${campaign_id}/metrics`,
+        apiPath`/advertising/product_ads/campaigns/${campaign_id}/metrics`,
         { date_from: from, date_to: to }
       );
       const m = ((data.metrics ?? data.summary ?? data) ?? {}) as Record<
@@ -2237,7 +2271,7 @@ registerTool(
       const sellerId = await getMyUserId();
       try {
         const shop = await meliGet<Record<string, unknown>>(
-          `/users/${sellerId}/shop`
+          apiPath`/users/${sellerId}/shop`
         );
         return ok({
           shop_id: shop.shop_id ?? shop.id,

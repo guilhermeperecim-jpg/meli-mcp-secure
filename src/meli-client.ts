@@ -30,6 +30,20 @@ export function buildUrl(path: string, params?: QueryParams): URL {
   return url;
 }
 
+// Tool ids reach API paths only through this tag: each must be one plain path
+// segment, so "./MLB1" or "MLB1/description" cannot reach another endpoint.
+export function apiPath(parts: TemplateStringsArray, ...ids: unknown[]): string {
+  return parts.reduce((out, part, i) => {
+    const id = String(ids[i - 1]);
+    if (!/^[\w-]+$/.test(id)) throw new Error(`Refused suspicious id in API path: ${id}`);
+    return out + id + part;
+  });
+}
+
+// shortcut: a write that times out may still have happened at Meli; raise it if
+// slow endpoints (big uploads, label batches) start failing.
+const TIMEOUT_MS = 30_000;
+
 interface RequestOptions {
   params?: QueryParams;
   body?: unknown;
@@ -53,12 +67,12 @@ async function request<T>(
   if (opts.formData) {
     // fetch sets the multipart boundary itself
     body = opts.formData;
-  } else {
+  } else if (opts.body !== undefined) {
     headers["Content-Type"] = "application/json";
-    body = opts.body !== undefined ? JSON.stringify(opts.body) : undefined;
+    body = JSON.stringify(opts.body);
   }
 
-  const res = await fetch(url, { method, headers, body });
+  const res = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(TIMEOUT_MS) });
 
   if (res.status === 401 && !retried) {
     await refreshTokens();
@@ -78,8 +92,9 @@ async function request<T>(
     throw new MeliApiError(res.status, message, details);
   }
 
-  if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  // some writes answer 200 with no body; that is success, not a parse error
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
 }
 
 export const meliGet = <T>(path: string, params?: QueryParams): Promise<T> =>
@@ -120,6 +135,7 @@ export async function meliGetRaw(
   const res = await fetch(url, {
     method: "GET",
     headers: { Authorization: `Bearer ${token}`, Accept: accept },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (res.status === 401 && !retried) {
     await refreshTokens();
