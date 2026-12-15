@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/guilhermeperecim-jpg/meli-mcp-secure/actions/workflows/ci.yml/badge.svg)](https://github.com/guilhermeperecim-jpg/meli-mcp-secure/actions/workflows/ci.yml)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-blue.svg)](LICENSE)
+[![M8ven Score](https://m8ven.ai/badge/mcp/guilhermeperecim-jpg-meli-mcp-secure-9eqyv8?v=653e6034b9ce94ace64a37d7fce1be7a)](https://m8ven.ai/mcp/guilhermeperecim-jpg-meli-mcp-secure-9eqyv8?s=readme)
 
 Servidor MCP (Model Context Protocol) para a API do Mercado Livre. É feito para vendedores que querem deixar agentes de IA (Claude, Cursor, Kimi Code e outros) cuidarem da loja: responder perguntas, acompanhar pedidos, envios, reclamações e reputação, e gerenciar anúncios, promoções e Ads.
 
